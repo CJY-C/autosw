@@ -170,7 +170,7 @@ fn set_ids_and_duplicate_inventory_protection() {
         .iter()
         .any(|r| r.contains("锁定")));
     for (i, name) in [
-        "意志", "保护", "反击", "破坏", "斗志", "决心", "强化", "命中", "宽容", "封印", "无形",
+        "意志", "保护", "反击", "覆灭", "斗志", "决心", "发扬", "命中", "韧性", "封印", "无形",
     ]
     .iter()
     .enumerate()
@@ -201,4 +201,22 @@ fn desktop_payload_round_trip_and_persisted_rules() {
     assert_eq!(rune["parts"][0], 4.);
     assert_eq!(rune["action"], "忽略");
     assert_eq!(db.report(&id, None).unwrap().config.rules.len(), 1);
+}
+
+#[test]
+fn legacy_snapshot_and_rule_use_current_game_names() {
+    for (old, new) in [
+        ("元气", "祝福"),
+        ("破坏", "覆灭"),
+        ("强化", "发扬"),
+        ("宽容", "韧性"),
+    ] {
+        let mut g = serde_json::to_value(parse(DEMO).unwrap().items[0].clone()).unwrap();
+        g["group"] = json!(old);
+        let g: autosw::gear::Gear = serde_json::from_value(g).unwrap();
+        let rule: Rule = serde_json::from_value(json!({"action":"强化","group":old})).unwrap();
+        assert_eq!(g.group, new);
+        assert_eq!(rule.group, new);
+        assert_eq!(rule.action, "强化");
+    }
 }

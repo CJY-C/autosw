@@ -39,6 +39,9 @@ mod unsupported {
         pub fn read(&self, _: bool) -> Result<Frame> {
             unreachable!()
         }
+        pub fn digits(&self, _: u16, _: impl Fn() -> bool) -> Result<()> {
+            unreachable!()
+        }
         pub fn input(&self, _: i32, _: i32, _: i32, _: impl Fn() -> bool) -> Result<()> {
             unreachable!()
         }
@@ -51,6 +54,7 @@ use unsupported::*;
 pub enum Mode {
     Preview,
     Rehearse,
+    Auto,
     Run,
 }
 #[derive(Deserialize)]
@@ -60,6 +64,7 @@ pub struct Request {
     budget: u64,
     floor: u64,
     advanced: bool,
+    exact: bool,
     mode: Mode,
     debug: bool,
 }
@@ -70,8 +75,9 @@ struct Batch {
     budget: u64,
     floor: u64,
     advanced: bool,
+    exact: bool,
     snapshot: i64,
-    config: String,
+    config: Option<String>,
 }
 #[derive(Default, Clone, Serialize)]
 pub struct Status {
@@ -83,6 +89,7 @@ pub struct Status {
     pub stage: String,
     pub preview: String,
     pub spent: u64,
+    pub estimates: Vec<Estimate>,
     pub initial: Option<u64>,
     pub done: Vec<String>,
     pub logs: Vec<String>,
@@ -149,7 +156,7 @@ impl Controller {
         if !cfg!(windows) {
             return Err("请使用 Windows Steam 版运行自动化".into());
         }
-        let (task, batch) = {
+        let (mut task, batch) = {
             let d = db.lock().map_err(err)?;
             let report = d.report(&r.account, None)?;
             let batch = Batch {
@@ -158,8 +165,9 @@ impl Controller {
                 budget: r.budget,
                 floor: r.floor,
                 advanced: r.advanced,
+                exact: r.exact,
                 snapshot: d.snapshot(&r.account)?,
-                config: serde_json::to_string(&report.config).map_err(err)?,
+                config: d.get(&format!("config:{}", r.account))?,
             };
             let task = if r.mode == Mode::Preview {
                 None
@@ -173,9 +181,10 @@ impl Controller {
                 if r.floor > 9_999_999_999 {
                     return Err("蓝水保留额无效".into());
                 }
-                let mut t = Task::new(report, &r.ids, r.budget, r.mode == Mode::Rehearse)?;
+                let mut t = Task::new(report, &r.ids, r.budget, r.mode != Mode::Run)?;
                 t.floor = r.floor;
-                t.advanced = r.advanced;
+                t.advanced = r.advanced || r.exact;
+                t.exact = r.exact;
                 Some(t)
             };
             (task, batch)
@@ -190,6 +199,11 @@ impl Controller {
             })
         {
             return Err("请先用相同账号、快照、勾选顺序、预算及规则完成演练".into());
+        }
+        if r.mode == Mode::Run {
+            task.as_mut()
+                .ok_or("缺少演练任务")?
+                .bind_plan(inner.view.initial, &inner.view.estimates)?;
         }
         inner.permit = None;
         inner.view = Status {
@@ -260,6 +274,7 @@ impl Controller {
         let game = Game::bind()?;
         self.log("已连接 Windows 游戏窗口");
         let start = Instant::now();
+        let mut paying = r.mode == Mode::Run;
         let mut waits = 0;
         let mut preview = Instant::now();
         let mut seq = 0;
@@ -315,6 +330,7 @@ impl Controller {
             }
             let action = t.step(&f).map_err(|e| format!("{} · {e}", t.stage()))?;
             self.update(|s| {
+                s.estimates = t.estimates.clone();
                 s.spent = t.spent;
                 s.initial = t.initial;
                 s.done = t.done.clone();
@@ -332,6 +348,18 @@ impl Controller {
             waits = 0;
             self.log(&format!("{page:?} · {}", t.message));
             if action == Action::Finish {
+                if r.mode == Mode::Auto && !paying && t.queue.is_empty() {
+                    let rehearsal = task.take().ok_or("缺少演练任务")?;
+                    task = Some(rehearsal.after_rehearsal(&batch.ids)?);
+                    paying = true;
+                    self.log("已核实全队报价，开始按演练结果自动强化");
+                    self.update(|v| {
+                        v.mode = "Run".into();
+                        v.done.clear();
+                        v.spent = 0
+                    });
+                    continue;
+                }
                 return Ok(t.queue.is_empty());
             }
             let d = db.lock().map_err(err)?;
@@ -342,16 +370,26 @@ impl Controller {
                 d.record(&r.account, &g.id, g.clone(), t.message.clone())?
             }
             let (x, y, wheel) = match &action {
+                Action::Digits(n) => {
+                    drop(d);
+                    let fresh = game.read(false)?;
+                    if !r.exact
+                        || page != super::vision::Page::Number
+                        || !fresh.number_overlay()
+                        || !f.same_destination(&fresh, 1295, 988)
+                    {
+                        return Err("未核实搜索输入框".into());
+                    }
+                    game.digits(*n, || self.control.load(SeqCst) == RUN)?;
+                    continue;
+                }
                 Action::Click(x, y) => (*x, *y, 0),
                 Action::Scroll(delta) if page == super::vision::Page::Search => (517, 511, *delta),
                 Action::Scroll(delta) => (1180, 735, *delta),
                 Action::Record(_) => (777, 893, 0),
                 Action::Pay(_) => {
-                    if r.mode != Mode::Run
-                        || d.get(&format!("config:{}", r.account))?
-                            .is_some_and(|c| c != batch.config)
-                    {
-                        return Err("模式或规则发生变化".into());
+                    if !paying || !matches!(r.mode, Mode::Run | Mode::Auto) {
+                        return Err("演练禁止扣费".into());
                     }
                     (575, 770, 0)
                 }
@@ -368,6 +406,9 @@ impl Controller {
                 return Err("快照已更新".into());
             }
             if let Action::Pay(a) = &action {
+                if d.get(&format!("config:{}", r.account))? != batch.config {
+                    return Err("评分规则发生变化".into());
+                }
                 if self.control.load(SeqCst) != RUN {
                     return Err("提交前已暂停或中止".into());
                 }

@@ -13,6 +13,7 @@ pub struct Metric {
 #[serde(default)]
 pub struct Rule {
     pub action: String,
+    #[serde(deserialize_with = "crate::gear::read_group")]
     pub group: String,
     pub slot: i64,
     pub quality: i64,

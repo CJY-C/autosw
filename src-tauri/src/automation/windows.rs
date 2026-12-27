@@ -318,3 +318,52 @@ impl Game {
         Ok(())
     }
 }
+
+impl Game {
+    // Numeric bounds only. Never type arbitrary strings, use clipboard data
+    // or submit with Enter. The search state checks both the echo and result.
+    pub(super) fn digits(&self, value: u16, allowed: impl Fn() -> bool) -> Result<()> {
+        if !(1..=2545).contains(&value) {
+            return Err("搜索数值越界".into());
+        }
+        self.guard()?;
+        let [left, top, w, h] = self.geo;
+        let point = POINT {
+            x: left + w / 2,
+            y: top + 974 * h / H as i32,
+        };
+        if !allowed()
+            || unsafe { WindowFromPoint(point) } != self.hwnd
+            || [
+                VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_F8,
+            ]
+            .into_iter()
+            .any(down)
+        {
+            return Err("数值输入已取消".into());
+        }
+        let mut inputs = vec![];
+        for digit in value.to_string().bytes() {
+            for flags in [KEYBD_EVENT_FLAGS::default(), KEYEVENTF_KEYUP] {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(digit as u16),
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                });
+            }
+        }
+        self.guard()?;
+        if !allowed()
+            || unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) } != inputs.len() as u32
+        {
+            return Err("搜索数值输入中断".into());
+        }
+        sleep(Duration::from_millis(250));
+        Ok(())
+    }
+}

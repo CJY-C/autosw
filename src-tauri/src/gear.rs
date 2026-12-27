@@ -14,6 +14,7 @@ pub struct Stat {
 pub struct Gear {
     pub id: String,
     pub kind: String,
+    #[serde(deserialize_with = "crate::gear::read_group")]
     pub group: String,
     pub slot: i64,
     pub stars: i64,
@@ -49,9 +50,22 @@ fn flag(v: &Value) -> Option<bool> {
 fn id(v: &Value) -> Option<i64> {
     int(v).filter(|x| *x > 0)
 }
+// Old snapshots and custom rules stored translated names rather than set IDs.
+pub(crate) fn read_group<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(match s.as_str() {
+        "元气" => "祝福".into(),
+        "破坏" => "覆灭".into(),
+        "强化" => "发扬".into(),
+        "宽容" => "韧性".into(),
+        _ => s,
+    })
+}
 fn set(x: i64) -> Option<&'static str> {
     Some(match x {
-        1 => "元气",
+        1 => "祝福",
         2 => "守护",
         3 => "迅速",
         4 => "刀刃",
@@ -66,12 +80,12 @@ fn set(x: i64) -> Option<&'static str> {
         15 => "意志",
         16 => "保护",
         17 => "反击",
-        18 => "破坏",
+        18 => "覆灭",
         19 => "斗志",
         20 => "决心",
-        21 => "强化",
+        21 => "发扬",
         22 => "命中",
-        23 => "宽容",
+        23 => "韧性",
         24 => "封印",
         25 => "无形",
         _ => return None,

@@ -48,7 +48,14 @@ impl Store {
                 }
                 a.reconciliation = match &a.observed {
                     Some(o)
-                        if g.level == o.level
+                        if g.id == o.id
+                            && g.kind == o.kind
+                            && g.stars == o.stars
+                            && g.group == o.group
+                            && g.slot == o.slot
+                            && g.quality == o.quality
+                            && g.level == a.target
+                            && g.level == o.level
                             && g.main == o.main
                             && g.value == o.value
                             && g.innate == o.innate
@@ -120,6 +127,7 @@ pub enum Action {
     Wait,
     Click(i32, i32),
     Scroll(i32),
+    Digits(u16),
     Pay(AttemptInfo),
     Record(Gear),
     Finish,
@@ -128,6 +136,12 @@ pub enum Action {
 pub struct AttemptInfo {
     pub id: String,
     pub quote: Quote,
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Estimate {
+    pub id: String,
+    pub target: i64,
+    pub cost: u64,
 }
 #[derive(Debug)]
 enum Phase {
@@ -152,6 +166,8 @@ pub struct Task {
     pub floor: u64,
     pub initial: Option<u64>,
     pub advanced: bool,
+    pub exact: bool,
+    pub estimates: Vec<Estimate>,
     search: Option<Search>,
     budget: u64,
     dry: bool,
@@ -203,6 +219,8 @@ impl Task {
             floor: 0,
             initial: None,
             advanced: false,
+            exact: false,
+            estimates: vec![],
             search: None,
             budget,
             dry,
@@ -214,6 +232,33 @@ impl Task {
             expected: None,
             scrolls: 0,
         })
+    }
+    pub fn bind_plan(&mut self, initial: Option<u64>, estimates: &[Estimate]) -> Result<()> {
+        if self.dry
+            || initial.is_none()
+            || estimates.len() != self.queue.len()
+            || self.queue.iter().any(|g| {
+                !estimates
+                    .iter()
+                    .any(|e| e.id == g.id && e.target == next(g) && e.cost > 0)
+            })
+        {
+            return Err("演练报价缺失或目标不一致".into());
+        }
+        self.initial = initial;
+        self.estimates = estimates.to_vec();
+        Ok(())
+    }
+    pub fn after_rehearsal(self, ids: &[String]) -> Result<Self> {
+        if !self.dry || !self.queue.is_empty() || !matches!(self.phase, Phase::End) {
+            return Err("全队演练未完成".into());
+        }
+        let mut paid = Self::new(self.report, ids, self.budget, false)?;
+        paid.floor = self.floor;
+        paid.advanced = self.advanced;
+        paid.exact = self.exact;
+        paid.bind_plan(self.initial, &self.estimates)?;
+        Ok(paid)
     }
     pub fn stage(&self) -> String {
         format!("{:?}", self.phase)
@@ -235,7 +280,22 @@ impl Task {
         if self.advanced && !self.queue.is_empty() && matches!(self.phase, Top) {
             let g = &self.queue[0];
             self.message = format!("正在筛选 {} 的 {} 条副属性", g.id, g.subs.len());
-            if let Some(action) = self.search.get_or_insert_with(Search::default).step(f, g)? {
+            if self.search.is_none() {
+                let count = self
+                    .report
+                    .items
+                    .iter()
+                    .filter(|row| row.gear.kind == "符文")
+                    .count();
+                if f.inventory_count() != Some(count) {
+                    return Err("筛选前仓库数量与快照不符".into());
+                }
+            }
+            if let Some(action) = self
+                .search
+                .get_or_insert_with(Search::default)
+                .step(f, g, self.exact)?
+            {
                 return Ok(action);
             }
             self.search = None;
@@ -368,13 +428,22 @@ impl Task {
                     self.quote = Some(q);
                     return Ok(Action::Wait);
                 }
+                let estimate = Estimate {
+                    id: g.id.clone(),
+                    target: goal,
+                    cost: q.cost,
+                };
                 if self.dry {
+                    self.estimates.push(estimate);
                     self.message = format!("演练 {} → +{}，预计 {} 蓝水", g.id, goal, q.cost);
                     self.spent += q.cost;
                     self.phase = Return;
                     self.done.push(g.id.clone());
                     self.queue.retain(|x| x.id != g.id);
                     return Ok(Action::Click(777, 893));
+                }
+                if !self.estimates.contains(&estimate) {
+                    return Err("未演练此符文或报价已变化，取消提交".into());
                 }
                 self.message = format!("提交 {} → +{}，{} 蓝水", g.id, goal, q.cost);
                 self.spent += q.cost;
@@ -405,7 +474,16 @@ impl Task {
                 self.phase = Return;
                 self.done.push(g.id.clone());
                 self.queue.retain(|x| x.id != g.id);
+                // The newly upgraded rune may now be an exact duplicate of a
+                // later target. Include it in every subsequent uniqueness check.
                 let d = self.report.config.evaluate(&after);
+                let row = self
+                    .report
+                    .items
+                    .iter_mut()
+                    .find(|row| row.gear.id == after.id)
+                    .ok_or("强化目标已丢失")?;
+                row.gear = after.clone();
                 self.message = format!(
                     "{} +{}，得分 {:.2}，建议{}",
                     g.id,

@@ -19,6 +19,9 @@ pub struct Frame {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Page {
+    Sets,
+    MainStat,
+    Number,
     Search,
     Grid,
     Detail,
@@ -115,6 +118,9 @@ impl Frame {
             && self.region(665, 784, 887, 852) == "确认"
             && self.gold(667, 804)
         {
+            if self.number_overlay() {
+                return Page::Number;
+            }
             return Page::Search;
         }
         if self.region(640, 112, 900, 194).contains("符文强化")
@@ -131,6 +137,19 @@ impl Frame {
             && self.gold(1505, 370)
         {
             return Page::Detail;
+        }
+        if self.region(447, 775, 676, 832).contains("选择多个符文")
+            && self.region(398, 308, 508, 368) == "全部"
+            && self.region(1040, 696, 1155, 760) == "无形"
+        {
+            return Page::Sets;
+        }
+        if self.gold(970, 346)
+            && self.gold(986, 191)
+            && self.region(1000, 218, 1220, 277) == "全部"
+            && self.region(1250, 558, 1475, 621) == "效果命中"
+        {
+            return Page::MainStat;
         }
         if self.region(985, 8, 1224, 78) == "符文管理"
             && self.region(953, 80, 1130, 133).contains("主属性")
@@ -330,7 +349,8 @@ impl Frame {
     fn counts(&self) -> Option<(usize, usize)> {
         let s = self.region(1298, 421, 1454, 477);
         let (a, b) = s.split_once('/')?;
-        let (visible, total) = (amount(a)? as usize, amount(b)? as usize);
+        let visible = if a == "0" { 0 } else { amount(a)? as usize };
+        let total = amount(b)? as usize;
         (visible <= total).then_some((visible, total))
     }
     // Find the repeated bands of six star icons. A partial row is never clicked.
@@ -434,7 +454,15 @@ impl Frame {
             == 30
     }
     pub fn balance(&self) -> Option<u64> {
-        amount(&self.region(1091, 737, 1287, 806))
+        if !self.mana_icon(1000, 730, 1190, 801) {
+            return None;
+        }
+        let value = self.region(1091, 737, 1287, 806);
+        if value == "0" {
+            Some(0)
+        } else {
+            amount(&value)
+        }
     }
     pub fn quality(&self) -> Option<i64> {
         match self.region(1360, 77, 1540, 129).as_str() {
@@ -474,6 +502,9 @@ impl Frame {
 impl Frame {
     pub fn summary(&self) -> String {
         match self.page() {
+            Page::Sets => "套装选择".into(),
+            Page::MainStat => "主属性选择".into(),
+            Page::Number => "副属性数值输入".into(),
             Page::Search => "副属性详细搜索".into(),
             Page::Unknown => "未知界面 · 请检查简体中文 OCR、窗口比例及弹窗遮挡".into(),
             Page::Grid => format!(

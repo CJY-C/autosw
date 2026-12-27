@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, ScanSearch, Play, Square, Pause, Trash2 } from "lucide-react";
 import { Button } from "./button";
-import { Report, Row, stamp, desc, title } from "./types";
+import { Report, Row, stamp, desc, title, label } from "./types";
 export function eligible(g: Row) {
   return (
     g.kind === "符文" &&
@@ -21,6 +21,7 @@ type Status = {
   stage: string;
   preview: string;
   spent: number;
+  estimates: { id: string; target: number; cost: number }[];
   initial: number | null;
   done: string[];
   logs: string[];
@@ -53,13 +54,16 @@ export function Automation({
 }) {
   const [budget, setBudget] = useState(""),
     [floor, setFloor] = useState("1000000"),
-    [advanced, search] = useState(false),
+    [filter, search] = useState("keep"),
+    [automatic, setAutomatic] = useState(false),
     [debug, save] = useState(false),
     [confirmed, confirm] = useState(false),
     [status, update] = useState<Status>(),
     [history, list] = useState<Attempt[]>([]),
     [error, fail] = useState(""),
     [pending, wait] = useState(false);
+  const advanced = filter === "stats";
+  const exact = filter === "exact";
   const running = status?.running || pending;
   const ours = status?.account === account;
   const selected = queue.map((id) => r.items.find((g) => g.id === id));
@@ -98,6 +102,9 @@ export function Automation({
         .then(list)
         .catch((e) => fail(String(e)));
   }, [account, r, running]);
+  useEffect(() => {
+    confirm(false);
+  }, [r, queue]);
   async function start(mode: string) {
     wait(true);
     fail("");
@@ -110,6 +117,7 @@ export function Automation({
           budget: Number(budget) || 0,
           floor: Number(floor) || 0,
           advanced,
+          exact,
           mode,
           debug,
         },
@@ -135,8 +143,8 @@ export function Automation({
         </div>
         <p className="my-3">
           仅支持 Windows 简中 3:2 窗口。请先导入本次登录的 SWEX
-          文件，打开游戏「符文管理」，按套装、位置缩小范围。每枚只强化到下一个
-          +3 / +6 / +9 / +12 档位。
+          文件，打开游戏「符文管理」。每枚只强化到下一个 +3 / +6 / +9 / +12
+          档位。
         </p>
         {!queue.length && (
           <p className="bg-[#f5f7f6] p-4 my-4">
@@ -152,7 +160,20 @@ export function Automation({
                   : "已不在快照中"}
                 　{queue[i]}
               </b>
-              <small>{g && desc(g, r.config)}</small>
+              <small>
+                {g &&
+                  [label(r.config, g.main) + " " + g.value, desc(g, r.config)]
+                    .filter(Boolean)
+                    .join("　·　")}
+              </small>
+              {ours &&
+                status?.estimates
+                  ?.filter((e) => e.id === queue[i])
+                  .map((e) => (
+                    <small key={e.id}>
+                      演练报价　+{e.target}　{e.cost.toLocaleString()} 蓝水
+                    </small>
+                  ))}
             </div>
             {ours && status?.done.includes(queue[i])
               ? "已核验"
@@ -206,16 +227,19 @@ export function Automation({
         </div>
         <div className="toolbar my-4">
           <label>
-            <input
-              type="checkbox"
-              checked={advanced}
+            定位方式　
+            <select
               disabled={running}
+              value={filter}
               onChange={(e) => {
-                search(e.target.checked);
+                search(e.target.value);
                 confirm(false);
               }}
-            />{" "}
-            按目标自动重设副属性详细搜索
+            >
+              <option value="keep">保留游戏当前筛选</option>
+              <option value="stats">自动勾选副属性类型</option>
+              <option value="exact">精确定位（重设筛选和数值）</option>
+            </select>
           </label>
           <label>
             <input
@@ -228,15 +252,44 @@ export function Automation({
           </label>
         </div>
         <p className="mb-3">
-          {advanced
-            ? "演练和正式运行都会覆盖原有副属性筛选，按每枚的副属性类型勾选。套装、位置和主属性需覆盖全队。"
-            : "保留游戏现有筛选。可用副属性详细搜索把数值上下限设成同一值，缩小范围。"}{" "}
+          {exact
+            ? "逐枚选择套装、位置、主属性，再把副属性搜索上下限设为实际值。会输入数字并保留最后一组条件。请关闭多选套装、选项除外和包含前缀。"
+            : advanced
+              ? "演练和正式运行都会覆盖原有副属性筛选，按每枚的副属性类型勾选。套装、位置和主属性需覆盖全队。"
+              : "保留游戏现有筛选。可用副属性详细搜索把数值上下限设成同一值，缩小范围。"}{" "}
           仅使用蓝水，不使用红水晶。
         </p>
         <div className="alert error">
           自动操作存在 Steam
           账号受限风险。演练会移动鼠标、翻页和选择档位，正式运行会消耗蓝水。倒计时
           5 秒内切回游戏，运行中勿操作。
+        </div>
+        <div className="my-4 grid gap-2">
+          <label>
+            <input
+              type="checkbox"
+              disabled={running}
+              checked={automatic}
+              onChange={(e) => {
+                setAutomatic(e.target.checked);
+                confirm(false);
+              }}
+            />{" "}
+            一次启动，整批演练通过后立即自动强化
+          </label>
+          {(automatic || (ours && status?.ready)) && !running && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={!valid}
+                checked={confirmed}
+                onChange={(e) => confirm(e.target.checked)}
+              />{" "}
+              已核对账号和目标，允许本批消耗最多 {(+budget).toLocaleString()}{" "}
+              蓝水，至少保留 {(+floor).toLocaleString()}。
+              {automatic ? "全程不再询问。" : "演练有效期 15 分钟。"}
+            </label>
+          )}
         </div>
         <div className="toolbar">
           <Button
@@ -256,12 +309,15 @@ export function Automation({
           </Button>
           <Button
             disabled={
-              running || !valid || !confirmed || !ours || !status?.ready
+              running ||
+              !valid ||
+              !confirmed ||
+              (!automatic && (!ours || !status?.ready))
             }
-            onClick={() => start("Run")}
+            onClick={() => start(automatic ? "Auto" : "Run")}
           >
             <Play />
-            启动自动强化
+            {automatic ? "演练并自动强化" : "启动自动强化"}
           </Button>
           <Button
             variant="outline"
@@ -280,22 +336,20 @@ export function Automation({
             F12 急停
           </Button>
         </div>
-        {ours && status?.ready && !running && (
-          <label className="block mt-4">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(e) => confirm(e.target.checked)}
-            />{" "}
-            已核对游戏账号、目标与预算，允许本批自动扣费。演练有效期 15 分钟。
-          </label>
-        )}
         {error && <div className="alert error mt-4">{error}</div>}
       </section>
       <section>
         <div className="toolbar">
           <h2 className="mr-auto">
-            {status?.paused ? "已暂停" : running ? "运行中" : "会话状态"}
+            {status?.paused
+              ? "已暂停"
+              : running
+                ? status?.mode === "Auto"
+                  ? "自动扣费前演练中"
+                  : status?.mode === "Run"
+                    ? "自动强化中"
+                    : "运行中"
+                : "会话状态"}
           </h2>
           <b>
             {ours ? status?.done.length : 0} / {queue.length}　

@@ -288,7 +288,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "正在监控" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.2.4</footer>
+        <footer>本地存储　·　v0.3.0</footer>
       </aside>
       <main>
         <div className="containerMain">
