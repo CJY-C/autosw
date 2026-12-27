@@ -66,7 +66,7 @@ fn detail() -> Frame {
     f
 }
 fn modal(goal: &str, cost: &str) -> Frame {
-    frame(&[
+    let mut f = frame(&[
         (775, 157, "符文强化"),
         (480, 690, "强化费用"),
         (567, 771, "强化"),
@@ -78,7 +78,17 @@ fn modal(goal: &str, cost: &str) -> Frame {
         (1010, 383, "攻击力+17%"),
         (1050, 432, "攻击速度+10"),
         (1050, 472, "体力+6%"),
-    ])
+    ]);
+    for y in [686, 765] {
+        for dy in 0..16 {
+            for dx in 0..16 {
+                let x = if y == 686 { 589 } else { 1077 };
+                let i = ((y + dy) * W + x + dx) * 3;
+                f.rgb[i..i + 3].copy_from_slice(&[0, 120, 230]);
+            }
+        }
+    }
+    f
 }
 fn ready(dry: bool) -> Task {
     let mut t = Task::new(report(), &["符文-2".into()], 180000, dry).unwrap();
@@ -202,4 +212,101 @@ fn pending_survives_and_reconciles() {
         "已核对"
     );
     assert!(db.reserve(&id, a).is_err());
+}
+#[test]
+fn minimum_balance_and_currency_are_mandatory() {
+    let mut t = ready(false);
+    t.floor = 127_111_123;
+    assert!(t.step(&modal("+6", "180,000")).is_err());
+    let mut q = modal("+6", "180,000");
+    q.rgb.fill(0);
+    assert!(ready(false).step(&q).is_err());
+}
+#[test]
+fn search_applies_checked_stats_only_before_scanning() {
+    let mut t = Task::new(report(), &["符文-2".into()], 10000, true).unwrap();
+    t.advanced = true;
+    let mut g = grid();
+    assert_eq!(t.step(&g), Ok(Action::Click(1472, 213)));
+    for x in [1468, 1479, 1491] {
+        gold(&mut g, x, 311)
+    }
+    assert_eq!(t.step(&g), Ok(Action::Click(1479, 310)));
+    let mut filter = frame(&[
+        (760, 220, "副属性详细搜索"),
+        (1144, 775, "重置"),
+        (777, 818, "确认"),
+        (389, 326, "攻击速度"),
+    ]);
+    gold(&mut filter, 667, 804);
+    let i = (775 * W + 310) * 3;
+    filter.rgb[i..i + 3].copy_from_slice(&[130, 105, 82]);
+    assert_eq!(t.step(&filter), Ok(Action::Click(1143, 774)));
+    assert_eq!(t.step(&filter), Ok(Action::Scroll(720)));
+    for y in [324, 460] {
+        assert_eq!(t.step(&filter), Ok(Action::Click(310, y)));
+        for x in [666, 989] {
+            gold(&mut filter, x, y as usize)
+        }
+    }
+    assert_eq!(t.step(&filter), Ok(Action::Click(778, 817)));
+    assert_eq!(t.step(&g), Ok(Action::Scroll(360)));
+}
+
+#[test]
+fn three_runes_across_scrolls_respect_shared_budget() {
+    let mut r = report();
+    let original = r
+        .items
+        .iter()
+        .find(|g| g.gear.id == "符文-2")
+        .unwrap()
+        .gear
+        .clone();
+    for i in [1, 2] {
+        let mut g = original.clone();
+        g.id = format!("符文-{}", 6 + i);
+        g.subs[0].base -= i as f64;
+        r.items.push(autosw::storage::Row {
+            decision: r.config.evaluate(&g),
+            gear: g,
+        });
+    }
+    let ids = vec!["符文-2".into(), "符文-7".into(), "符文-8".into()];
+    let mut t = Task::new(r, &ids, 540000, false).unwrap();
+    let mut page = grid();
+    page.words[3].text = "8/8".into();
+    assert_eq!(t.step(&page), Ok(Action::Scroll(360)));
+    for i in 0..3 {
+        if i > 0 {
+            assert_eq!(t.step(&page), Ok(Action::Scroll(-120)));
+            for y in 600..810 {
+                for x in 850..1100 {
+                    page.rgb[(y * W + x) * 3] = if i == 1 { 140 } else { 0 };
+                }
+            }
+        }
+        assert_eq!(t.step(&page), Ok(Action::Click(744, 535)));
+        let mut d = detail();
+        d.words[5].text = format!("攻击速度+{}", 10 - i);
+        assert_eq!(t.step(&d), Ok(Action::Click(1444, 302)));
+        let mut q = modal("+4", "5,000");
+        q.words[7].text = (127291122 - i * 180000).to_string();
+        q.words[9].text = d.words[5].text.clone();
+        assert_eq!(t.step(&q), Ok(Action::Click(480, 607)));
+        q.words[5].text = "+6".into();
+        q.words[6].text = "180,000".into();
+        assert_eq!(t.step(&q), Ok(Action::Wait));
+        assert!(matches!(t.step(&q), Ok(Action::Pay(_))));
+        q.words[4].text = "+6迅速符文(6)".into();
+        q.words[7].text = (127291122 - (i + 1) * 180000).to_string();
+        q.words[8].text = "攻击力+27%".into();
+        q.words[9].text = format!("攻击速度+{}", 15 - i);
+        assert_eq!(t.step(&q), Ok(Action::Wait));
+        assert!(matches!(t.step(&q), Ok(Action::Record(_))));
+        assert_eq!(t.step(&d), Ok(Action::Click(1512, 40)));
+    }
+    assert_eq!(t.step(&page), Ok(Action::Finish));
+    assert_eq!(t.spent, 540000);
+    assert_eq!(t.done, ids);
 }

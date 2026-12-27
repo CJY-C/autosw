@@ -19,6 +19,7 @@ pub struct Frame {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Page {
+    Search,
     Grid,
     Detail,
     Upgrade,
@@ -109,6 +110,13 @@ impl Frame {
         r > 145 && g > 90 && (r as i32 - b as i32) > 48
     }
     pub fn page(&self) -> Page {
+        if self.region(624, 187, 924, 252) == "副属性详细搜索"
+            && self.region(1040, 738, 1240, 806) == "重置"
+            && self.region(665, 784, 887, 852) == "确认"
+            && self.gold(667, 804)
+        {
+            return Page::Search;
+        }
         if self.region(640, 112, 900, 194).contains("符文强化")
             && self.region(377, 656, 601, 718).contains("强化费用")
             && self.region(463, 736, 694, 815) == "强化"
@@ -301,6 +309,10 @@ impl Frame {
         })
     }
     pub fn quote(&self) -> Option<Quote> {
+        // Blue Mana Stone icons must be present at both the cost and balance.
+        if !self.mana_icon(531, 650, 641, 722) || !self.mana_icon(1000, 730, 1190, 801) {
+            return None;
+        }
         if self.page() != Page::Upgrade {
             return None;
         }
@@ -387,6 +399,15 @@ impl Frame {
         }
         brown >= 340 && (!zero_only || white < 15)
     }
+    fn mana_icon(&self, l: usize, t: usize, r: usize, b: usize) -> bool {
+        (t..b)
+            .step_by(2)
+            .flat_map(|y| (l..r).step_by(2).map(move |x| self.pixel(x, y)))
+            .filter(|&(r, g, b)| b > 150 && b.saturating_sub(r) > 80 && g > 55)
+            .take(30)
+            .count()
+            == 30
+    }
     pub fn balance(&self) -> Option<u64> {
         amount(&self.region(1091, 737, 1287, 806))
     }
@@ -398,6 +419,67 @@ impl Frame {
             "魔法" => Some(2),
             "普通" => Some(1),
             _ => None,
+        }
+    }
+}
+impl Frame {
+    pub fn same_destination(&self, fresh: &Frame, x: i32, y: i32) -> bool {
+        let mut changed = 0;
+        for j in y - 24..y + 24 {
+            for i in x - 30..x + 30 {
+                let (a, b, c) = self.pixel(i as usize, j as usize);
+                let (d, e, f) = fresh.pixel(i as usize, j as usize);
+                if a.abs_diff(d).max(b.abs_diff(e)).max(c.abs_diff(f)) > 30 {
+                    changed += 1
+                }
+            }
+        }
+        changed < 110
+            && (y != 770
+                || (260..1300).step_by(5).all(|i| {
+                    (380..805)
+                        .step_by(5)
+                        .filter(|&j| self.pixel(i, j).0.abs_diff(fresh.pixel(i, j).0) > 48)
+                        .count()
+                        < 5
+                }))
+    }
+}
+
+impl Frame {
+    pub fn summary(&self) -> String {
+        match self.page() {
+            Page::Search => "副属性详细搜索".into(),
+            Page::Unknown => "未知界面 · 请检查简体中文 OCR、窗口比例及弹窗遮挡".into(),
+            Page::Grid => format!(
+                "符文管理 · 可见 {} 格 · 仓库 {}",
+                self.cells().len(),
+                self.inventory_count()
+                    .map(|n| n.to_string())
+                    .unwrap_or("未识别".into())
+            ),
+            Page::Detail | Page::Upgrade => {
+                let Some(reading) = self.reading() else {
+                    return "详情不完整，无法识别全部属性".into();
+                };
+                let name = format!(
+                    "{} +{} · {} 项属性",
+                    reading.title,
+                    reading.level,
+                    reading.lines.len()
+                );
+                if self.page() == Page::Detail {
+                    return name;
+                }
+                self.quote()
+                    .map(|q| {
+                        format!(
+                            "{name} → +{} · 费用 {} · 余额 {}",
+                            q.goal, q.cost, q.balance
+                        )
+                    })
+                    .unwrap_or(format!("{name} · 报价未识别"))
+            }
         }
     }
 }

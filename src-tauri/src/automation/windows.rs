@@ -164,7 +164,7 @@ impl Game {
         }
         Ok(())
     }
-    pub fn read(&self) -> Result<Frame> {
+    pub fn read(&self, recognize: bool) -> Result<Frame> {
         self.guard()?;
         // Discard queued pre-action frames.
         for _ in 0..2 {
@@ -230,6 +230,9 @@ impl Game {
                 client.extend_from_slice(&bytes[start..start + cw as usize * 4]);
             }
             let mut frame = Frame::normalized(&client, cw as usize, ch as usize, 4, true)?;
+            if !recognize {
+                return Ok(frame);
+            }
             let ocr = self
                 .engine
                 .RecognizeAsync(&bmp)

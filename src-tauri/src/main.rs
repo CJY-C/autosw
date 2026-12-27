@@ -1,16 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use autosw::{
+    automation::{
+        runner::{Controller, Request as AutoRequest, Status as AutoStatus},
+        task::Attempt,
+    },
     score::{Config, CUTS},
     storage::{err, Account, Report, Store},
     watcher::{watch, Monitor},
     Result,
 };
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 struct App {
-    db: Mutex<Store>,
+    db: Arc<Mutex<Store>>,
+    controller: Controller,
     monitor: Mutex<Option<Monitor>>,
 }
 impl App {
@@ -104,6 +113,27 @@ fn directory(app: AppHandle, path: String) -> Result<()> {
     *guard = monitor;
     Ok(())
 }
+#[tauri::command]
+fn auto_start(app: AppHandle, state: State<App>, request: AutoRequest) -> Result<()> {
+    state.controller.start(
+        state.db.clone(),
+        app.path().app_data_dir().map_err(err)?,
+        request,
+    )
+}
+#[tauri::command]
+fn auto_control(state: State<App>, op: String) -> Result<()> {
+    state.controller.control(&op)
+}
+#[tauri::command]
+fn auto_status(state: State<App>) -> Result<AutoStatus> {
+    state.controller.status()
+}
+#[tauri::command]
+fn auto_history(state: State<App>, account: String) -> Result<Vec<Attempt>> {
+    let db = state.store()?;
+    db.audit(&account, &db.report(&account, None)?)
+}
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -113,7 +143,8 @@ fn main() {
             let db = Store::open(&dir.join("autosw.sqlite")).map_err(std::io::Error::other)?;
             let root = db.get("directory").map_err(std::io::Error::other)?;
             app.manage(App {
-                db: Mutex::new(db),
+                db: Arc::new(Mutex::new(db)),
+                controller: Controller::default(),
                 monitor: Mutex::new(None),
             });
             if let Some(path) = root {
@@ -127,7 +158,11 @@ fn main() {
             report,
             mark,
             export_csv,
-            directory
+            directory,
+            auto_start,
+            auto_status,
+            auto_control,
+            auto_history
         ])
         .run(tauri::generate_context!())
         .expect("AutoSW 启动失败");

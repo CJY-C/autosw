@@ -1,3 +1,4 @@
+use super::search::Search;
 use super::vision::{Frame, Page, Quote, Reading};
 use crate::{
     gear::Gear,
@@ -78,7 +79,7 @@ impl Store {
         let mut all = self.attempts(account)?;
         if self.snapshot(account)? != a.snapshot
             || all.iter().any(|old| {
-                old.id == a.id && (old.reconciliation.is_empty() || old.before == a.before)
+                old.id == a.id && (old.reconciliation != "已核对" || old.before >= a.before)
             })
         {
             return Err("快照已变化或强化记录未核对，禁止重试".into());
@@ -148,6 +149,10 @@ pub struct Task {
     pub done: Vec<String>,
     pub message: String,
     phase: Phase,
+    pub floor: u64,
+    pub initial: Option<u64>,
+    pub advanced: bool,
+    search: Option<Search>,
     budget: u64,
     dry: bool,
     grid: Vec<u8>,
@@ -195,6 +200,10 @@ impl Task {
             done: vec![],
             message: "返回列表顶部".into(),
             phase: Phase::Top,
+            floor: 0,
+            initial: None,
+            advanced: false,
+            search: None,
             budget,
             dry,
             grid: vec![],
@@ -223,6 +232,14 @@ impl Task {
     }
     pub fn step(&mut self, f: &Frame) -> Result<Action> {
         use Phase::*;
+        if self.advanced && !self.queue.is_empty() && matches!(self.phase, Top) {
+            let g = &self.queue[0];
+            self.message = format!("正在筛选 {} 的 {} 条副属性", g.id, g.subs.len());
+            if let Some(action) = self.search.get_or_insert_with(Search::default).step(f, g)? {
+                return Ok(action);
+            }
+            self.search = None;
+        }
         let page = f.page();
         let wrong = || format!("当前页面不符合预期 ({page:?})，停止操作");
         match self.phase {
@@ -273,7 +290,12 @@ impl Task {
                     return Err("未识别到符文网格".into());
                 }
                 for p in cells {
-                    if self.visited.contains(&p) || !f.candidate(p, zero_only) {
+                    if self
+                        .visited
+                        .iter()
+                        .any(|q| q.0 == p.0 && q.1.abs_diff(p.1) < 12)
+                        || !f.candidate(p, zero_only)
+                    {
                         continue;
                     }
                     self.visited.push(p);
@@ -292,7 +314,9 @@ impl Task {
                     .as_ref()
                     .and_then(|r| unique(r, &self.report))
                     .filter(|g| {
-                        Some(g.quality) == f.quality() && self.queue.iter().any(|t| g.id == t.id)
+                        Some(g.quality) == f.quality()
+                            && self.queue.iter().any(|t| g.id == t.id)
+                            && (!self.advanced || self.queue[0].id == g.id)
                     });
                 if let Some(g) = g {
                     self.selected = Some(g.clone());
@@ -314,6 +338,11 @@ impl Task {
                 if !q.rune.matches(g) || self.expected.is_some_and(|n| n != q.balance) {
                     return Err("符文信息或余额发生变化".into());
                 }
+                let start = *self.initial.get_or_insert(q.balance);
+                let paid = if self.dry { 0 } else { self.spent };
+                if start.checked_sub(paid) != Some(q.balance) {
+                    return Err("余额意外变化".into());
+                }
                 let goal = next(g);
                 if matches!(self.phase, Upgrade) {
                     if q.goal != g.level + 1 {
@@ -323,12 +352,13 @@ impl Task {
                     self.message = format!("选择 +{goal} 档位");
                     return Ok(Action::Click(381 + (goal as i32 / 3 - 1) * 99, 607));
                 }
-                if goal > 12
+                if self.spent + q.cost + self.floor > start
+                    || goal > 12
                     || goal != q.goal
                     || q.cost > q.balance
                     || q.cost > self.budget - self.spent
                 {
-                    return Err("档位不符、余额不足或超出预算".into());
+                    return Err("档位不符、低于蓝水保留额或超出预算".into());
                 }
                 if let Some(prev) = &self.quote {
                     if &q != prev {
@@ -361,9 +391,11 @@ impl Task {
                 }
                 let g = self.selected.as_ref().ok_or("无选中目标")?;
                 if f.balance() != self.expected {
+                    self.seen = None;
                     return Ok(Action::Wait);
                 }
                 let Some(after) = f.reading().and_then(|r| r.upgraded(g, next(g))) else {
+                    self.seen = None;
                     return Ok(Action::Wait);
                 };
                 if self.seen.as_ref() != Some(&after) {
@@ -387,7 +419,13 @@ impl Task {
                 self.selected = None;
                 self.quote = None;
                 self.seen = None;
-                self.phase = Grid;
+                if self.advanced && !self.queue.is_empty() {
+                    self.phase = Top;
+                    self.grid.clear();
+                    self.visited.clear()
+                } else {
+                    self.phase = Grid;
+                }
                 match page {
                     Page::Detail => Ok(Action::Click(1512, 40)),
                     Page::Grid => Ok(Action::Wait),

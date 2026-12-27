@@ -1,0 +1,395 @@
+#[cfg(windows)]
+use super::windows::{hotkeys, Apartment, Game};
+use super::{task::*, vision::Frame};
+use crate::{
+    storage::{err, Store},
+    Result,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU8, Ordering::SeqCst},
+        Arc, Mutex,
+    },
+    thread::{sleep, spawn},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[cfg(not(windows))]
+mod unsupported {
+    use super::*;
+    pub struct Game;
+    pub struct Apartment;
+    pub fn hotkeys() -> (bool, bool) {
+        (false, false)
+    }
+    impl Apartment {
+        pub fn new() -> Result<Self> {
+            Err("仅支持 Windows Steam".into())
+        }
+    }
+    impl Game {
+        pub fn bind() -> Result<Self> {
+            Err("仅支持 Windows Steam".into())
+        }
+        pub fn guard(&self) -> Result<()> {
+            Err("仅支持 Windows Steam".into())
+        }
+        pub fn read(&self, _: bool) -> Result<Frame> {
+            unreachable!()
+        }
+        pub fn input(&self, _: i32, _: i32, _: i32, _: impl Fn() -> bool) -> Result<()> {
+            unreachable!()
+        }
+    }
+}
+#[cfg(not(windows))]
+use unsupported::*;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Mode {
+    Preview,
+    Rehearse,
+    Run,
+}
+#[derive(Deserialize)]
+pub struct Request {
+    account: String,
+    ids: Vec<String>,
+    budget: u64,
+    floor: u64,
+    advanced: bool,
+    mode: Mode,
+    debug: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Batch {
+    account: String,
+    ids: Vec<String>,
+    budget: u64,
+    floor: u64,
+    advanced: bool,
+    snapshot: i64,
+    config: String,
+}
+#[derive(Default, Clone, Serialize)]
+pub struct Status {
+    pub running: bool,
+    pub paused: bool,
+    pub account: String,
+    pub mode: String,
+    pub message: String,
+    pub stage: String,
+    pub preview: String,
+    pub spent: u64,
+    pub initial: Option<u64>,
+    pub done: Vec<String>,
+    pub logs: Vec<String>,
+    pub current: Option<String>,
+    pub ready: bool,
+    pub diagnostics: String,
+}
+#[derive(Default)]
+struct Inner {
+    view: Status,
+    permit: Option<(Batch, Instant)>,
+}
+#[derive(Clone, Default)]
+pub struct Controller {
+    inner: Arc<Mutex<Inner>>,
+    control: Arc<AtomicU8>,
+}
+const RUN: u8 = 0;
+const PAUSE: u8 = 1;
+const STOP: u8 = 2;
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+impl Controller {
+    pub fn status(&self) -> Result<Status> {
+        let i = self.inner.lock().map_err(err)?;
+        let mut v = i.view.clone();
+        v.ready = i
+            .permit
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(900));
+        v.paused = v.running && self.control.load(SeqCst) == PAUSE;
+        Ok(v)
+    }
+    fn update(&self, f: impl FnOnce(&mut Status)) {
+        if let Ok(mut i) = self.inner.lock() {
+            f(&mut i.view)
+        }
+    }
+    fn log(&self, msg: &str) {
+        self.update(|s| {
+            s.message = msg.into();
+            s.logs.insert(0, format!("{} · {msg}", now()));
+            s.logs.truncate(160);
+        })
+    }
+    pub fn control(&self, op: &str) -> Result<()> {
+        match op {
+            "stop" => self.control.store(STOP, SeqCst),
+            "pause" => {
+                let _ = self.control.compare_exchange(RUN, PAUSE, SeqCst, SeqCst);
+            }
+            "resume" => {
+                let _ = self.control.compare_exchange(PAUSE, RUN, SeqCst, SeqCst);
+            }
+            _ => return Err("未知控制命令".into()),
+        }
+        Ok(())
+    }
+    pub fn start(&self, db: Arc<Mutex<Store>>, dir: PathBuf, r: Request) -> Result<()> {
+        if !cfg!(windows) {
+            return Err("请使用 Windows Steam 版运行自动化".into());
+        }
+        let (task, batch) = {
+            let d = db.lock().map_err(err)?;
+            let report = d.report(&r.account, None)?;
+            let batch = Batch {
+                account: r.account.clone(),
+                ids: r.ids.clone(),
+                budget: r.budget,
+                floor: r.floor,
+                advanced: r.advanced,
+                snapshot: d.snapshot(&r.account)?,
+                config: serde_json::to_string(&report.config).map_err(err)?,
+            };
+            let task = if r.mode == Mode::Preview {
+                None
+            } else {
+                if d.audit(&r.account, &report)?
+                    .iter()
+                    .any(|a| r.ids.contains(&a.id) && a.reconciliation != "已核对")
+                {
+                    return Err("目标仍有待核对记录，请先重新导出".into());
+                }
+                if r.floor > 9_999_999_999 {
+                    return Err("蓝水保留额无效".into());
+                }
+                let mut t = Task::new(report, &r.ids, r.budget, r.mode == Mode::Rehearse)?;
+                t.floor = r.floor;
+                t.advanced = r.advanced;
+                Some(t)
+            };
+            (task, batch)
+        };
+        let mut inner = self.inner.lock().map_err(err)?;
+        if inner.view.running {
+            return Err("已有运行中的任务".into());
+        }
+        if r.mode == Mode::Run
+            && !inner.permit.as_ref().is_some_and(|(key, time)| {
+                key == &batch && time.elapsed() < Duration::from_secs(900)
+            })
+        {
+            return Err("请先用相同账号、快照、勾选顺序、预算及规则完成演练".into());
+        }
+        inner.permit = None;
+        inner.view = Status {
+            running: true,
+            account: r.account.clone(),
+            mode: format!("{:?}", r.mode),
+            ..Default::default()
+        };
+        self.control.store(RUN, SeqCst);
+        let worker = self.clone();
+        spawn(move || {
+            let signal = worker.control.clone();
+            let watch = spawn(move || {
+                let mut held = false;
+                while signal.load(SeqCst) != STOP {
+                    let (pause, stop) = hotkeys();
+                    if stop {
+                        signal.store(STOP, SeqCst);
+                        break;
+                    }
+                    if pause && !held {
+                        let _ = signal.fetch_update(SeqCst, SeqCst, |c| {
+                            if c == STOP {
+                                None
+                            } else {
+                                Some(c ^ 1)
+                            }
+                        });
+                    }
+                    held = pause;
+                    sleep(Duration::from_millis(25));
+                }
+            });
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                worker.run(&db, &dir, &r, &batch, task)
+            }))
+            .unwrap_or_else(|_| Err("任务异常中断，禁止自动恢复".into()));
+            worker.control.store(STOP, SeqCst);
+            let _ = watch.join();
+            if let Err(e) = &result {
+                worker.log(&format!("已停止 · {e}"))
+            }
+            if let Ok(mut i) = worker.inner.lock() {
+                i.view.running = false;
+                if result == Ok(true) && r.mode == Mode::Rehearse {
+                    i.permit = Some((batch, Instant::now()))
+                }
+            }
+        });
+        Ok(())
+    }
+    fn run(
+        &self,
+        db: &Mutex<Store>,
+        dir: &std::path::Path,
+        r: &Request,
+        batch: &Batch,
+        mut task: Option<Task>,
+    ) -> Result<bool> {
+        let _apt = Apartment::new()?;
+        for i in (1..=5).rev() {
+            self.update(|s| s.message = format!("{i} 秒后绑定，请切到游戏前台"));
+            sleep(Duration::from_secs(1));
+            if self.control.load(SeqCst) == STOP {
+                return Err("已取消".into());
+            }
+        }
+        let game = Game::bind()?;
+        self.log("已连接 Windows 游戏窗口");
+        let start = Instant::now();
+        let mut waits = 0;
+        let mut preview = Instant::now();
+        let mut seq = 0;
+        let debug_dir = dir.join("captures").join(now().to_string());
+        loop {
+            if self.control.load(SeqCst) == STOP {
+                return Err("收到停止请求".into());
+            }
+            game.guard()?;
+            if self.control.load(SeqCst) == PAUSE {
+                sleep(Duration::from_millis(100));
+                continue;
+            }
+            if start.elapsed() > Duration::from_secs(if task.is_none() { 60 } else { 3600 }) {
+                return Err("会话到时".into());
+            }
+            let f = game.read(true)?;
+            let page = f.page();
+            if seq == 0
+                || preview.elapsed() > Duration::from_millis(750)
+                || task.is_none()
+                || page == super::vision::Page::Unknown
+            {
+                let image = f.preview()?;
+                let diag = f.summary();
+                self.update(|s| {
+                    s.preview = image;
+                    s.diagnostics = diag;
+                });
+                preview = Instant::now();
+            }
+            if r.debug && seq < 20 {
+                fs::create_dir_all(&debug_dir).map_err(err)?;
+                fs::write(debug_dir.join(format!("{seq:02}.png")), f.png(1)?).map_err(err)?;
+                fs::write(
+                    debug_dir.join(format!("{seq:02}.json")),
+                    serde_json::to_vec(&f.words).map_err(err)?,
+                )
+                .map_err(err)?;
+            }
+            seq += 1;
+            let Some(t) = &mut task else {
+                self.update(|s| s.message = format!("只读预览 · {page:?}"));
+                if seq >= 40 {
+                    self.log("只读预览结束");
+                    return Ok(false);
+                }
+                sleep(Duration::from_millis(500));
+                continue;
+            };
+            if self.control.load(SeqCst) != RUN {
+                continue;
+            }
+            let action = t.step(&f).map_err(|e| format!("{} · {e}", t.stage()))?;
+            self.update(|s| {
+                s.spent = t.spent;
+                s.initial = t.initial;
+                s.done = t.done.clone();
+                s.stage = t.stage();
+                s.current = t.current()
+            });
+            if action == Action::Wait {
+                waits += 1;
+                if waits > 12 {
+                    return Err("未能核对强化结果，请重新导出，禁止重试".into());
+                }
+                sleep(Duration::from_millis(250));
+                continue;
+            }
+            waits = 0;
+            self.log(&format!("{page:?} · {}", t.message));
+            if action == Action::Finish {
+                return Ok(t.queue.is_empty());
+            }
+            let d = db.lock().map_err(err)?;
+            if d.snapshot(&r.account)? != batch.snapshot {
+                return Err("收到新快照".into());
+            }
+            if let Action::Record(ref g) = action {
+                d.record(&r.account, &g.id, g.clone(), t.message.clone())?
+            }
+            let (x, y, wheel) = match &action {
+                Action::Click(x, y) => (*x, *y, 0),
+                Action::Scroll(delta) if page == super::vision::Page::Search => (517, 511, *delta),
+                Action::Scroll(delta) => (1180, 735, *delta),
+                Action::Record(_) => (777, 893, 0),
+                Action::Pay(_) => {
+                    if r.mode != Mode::Run
+                        || d.get(&format!("config:{}", r.account))?
+                            .is_some_and(|c| c != batch.config)
+                    {
+                        return Err("模式或规则发生变化".into());
+                    }
+                    (575, 770, 0)
+                }
+                _ => unreachable!(),
+            };
+            drop(d);
+            // Recheck the visible destination after OCR, image encoding and SQLite I/O.
+            let fresh = game.read(false)?;
+            if !f.same_destination(&fresh, x, y) {
+                return Err("目标区域变化，已取消输入".into());
+            }
+            let d = db.lock().map_err(err)?;
+            if d.snapshot(&r.account)? != batch.snapshot {
+                return Err("快照已更新".into());
+            }
+            if let Action::Pay(a) = &action {
+                if self.control.load(SeqCst) != RUN {
+                    return Err("提交前已暂停或中止".into());
+                }
+                let q = &a.quote;
+                d.reserve(
+                    &r.account,
+                    Attempt {
+                        id: a.id.clone(),
+                        snapshot: batch.snapshot,
+                        time: now(),
+                        before: q.rune.level,
+                        target: q.goal,
+                        balance: q.balance,
+                        cost: q.cost,
+                        observed: None,
+                        verdict: "待核对，禁止重复提交".into(),
+                        reconciliation: String::new(),
+                    },
+                )?;
+            }
+            game.input(x, y, wheel, || self.control.load(SeqCst) == RUN)?;
+            drop(d);
+        }
+    }
+}

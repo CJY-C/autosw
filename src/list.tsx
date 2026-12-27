@@ -1,3 +1,4 @@
+import { eligible } from "./automation";
 import { useState } from "react";
 import {
   Search,
@@ -94,12 +95,14 @@ export function Items({
   mark,
   download,
   initial,
+  enqueue,
 }: {
   report: Report;
   page: number;
   mark: (ids: string[]) => void;
   download: (s: string) => void;
   initial: string;
+  enqueue: (ids: string[]) => void;
 }) {
   const [q, query] = useState(""),
     [group, setGroup] = useState(""),
@@ -214,6 +217,15 @@ export function Items({
       {!!active.length && (
         <div className="toolbar mb-3">
           已选 {active.length} 件
+          {page !== 2 && (
+            <Button
+              disabled={active.length > 3 || !active.every(eligible)}
+              title="仅限 1 至 3 枚未研磨的强化候选，将替换当前队列"
+              onClick={() => enqueue(active.map((g) => g.id))}
+            >
+              加入自动化
+            </Button>
+          )}
           <Button variant="outline" onClick={() => tag(true)}>
             批量标记
           </Button>

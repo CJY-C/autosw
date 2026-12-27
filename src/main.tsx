@@ -18,7 +18,9 @@ import {
   X,
   ShieldCheck,
   FolderSync,
+  ScanSearch,
 } from "lucide-react";
+import { Automation } from "./automation";
 import { Button } from "./button";
 import { Report, Status, Config, Row, tiers, stamp, actions } from "./types";
 import { Rules } from "./rules";
@@ -32,6 +34,7 @@ const pages = [
   "出售建议",
   "规则配置",
   "历史记录",
+  "自动化",
 ];
 const icons = [
   LayoutDashboard,
@@ -41,6 +44,7 @@ const icons = [
   Coins,
   Settings2,
   History,
+  ScanSearch,
 ];
 function Overview({
   r,
@@ -148,6 +152,7 @@ function App() {
     [error, fail] = useState(""),
     [notice, tell] = useState(""),
     [folders, manage] = useState(false);
+  const [queue, change] = useState<string[]>([]);
   const version = useRef(0),
     current = useRef("");
   function go(p: number, f = "") {
@@ -166,6 +171,7 @@ function App() {
       if (seq !== version.current) return false;
       if (id !== current.current) {
         go(0);
+        change([]);
         current.current = id || "";
       }
       set(status);
@@ -282,7 +288,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "正在监控" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.1.0</footer>
+        <footer>本地存储　·　v0.2.4</footer>
       </aside>
       <main>
         <div className="containerMain">
@@ -348,6 +354,15 @@ function App() {
               items={report.items}
               apply={(c) => refresh(account, c)}
             />
+          ) : page === 7 ? (
+            <Automation
+              key={account}
+              account={account}
+              r={report}
+              queue={queue}
+              change={change}
+              choose={() => go(3)}
+            />
           ) : page === 6 ? (
             <section>
               <h2>仓库快照</h2>
@@ -372,6 +387,10 @@ function App() {
           ) : (
             <Items
               key={account + page + filter}
+              enqueue={(ids) => {
+                change(ids);
+                go(7);
+              }}
               report={report}
               page={page}
               initial={filter}
