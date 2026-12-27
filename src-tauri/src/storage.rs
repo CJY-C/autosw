@@ -40,6 +40,15 @@ pub struct Report {
 }
 
 impl Store {
+    pub fn snapshot_id(&self, account: &str) -> Result<i64> {
+        self.0
+            .query_row(
+                "SELECT id FROM snapshots WHERE account=? ORDER BY id DESC LIMIT 1",
+                [account],
+                |r| r.get(0),
+            )
+            .map_err(err)
+    }
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path).map_err(err)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY, account TEXT NOT NULL,name TEXT NOT NULL,time INTEGER DEFAULT(unixepoch()),data TEXT NOT NULL,delta TEXT NOT NULL);

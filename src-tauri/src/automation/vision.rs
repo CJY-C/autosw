@@ -127,10 +127,277 @@ impl Frame {
         if self.region(985, 8, 1224, 78) == "符文管理"
             && self.region(953, 80, 1130, 133).contains("主属性")
             && self.region(953, 183, 1130, 239).contains("副属性")
-            && self.gold(1088, 467)
+            && self.gold(1064, 412)
         {
             return Page::Grid;
         }
         Page::Unknown
+    }
+}
+
+use crate::gear::Gear;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub title: String,
+    pub level: i64,
+    pub main: (i64, i64),
+    pub lines: Vec<(i64, i64)>,
+}
+fn amount(s: &str) -> Option<u64> {
+    let groups: Vec<_> = s.split(',').collect();
+    if groups.len() > 1 && (groups[0].len() > 3 || groups.iter().skip(1).any(|g| g.len() != 3)) {
+        return None;
+    }
+    if groups
+        .iter()
+        .any(|g| g.is_empty() || !g.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    groups
+        .concat()
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && *n <= 9_999_999_999)
+}
+fn stat(s: &str) -> Option<(i64, i64)> {
+    let (label, value) = s.split_once('+')?;
+    let pct = value.ends_with('%');
+    let code = match (label, pct) {
+        ("体力", false) => 1,
+        ("体力", true) => 2,
+        ("攻击力", false) => 3,
+        ("攻击力", true) => 4,
+        ("防御力", false) => 5,
+        ("防御力", true) => 6,
+        ("速度" | "攻击速度", false) => 8,
+        ("暴击率", true) => 9,
+        ("暴击伤害", true) => 10,
+        ("效果抵抗", true) => 11,
+        ("效果命中", true) => 12,
+        _ => return None,
+    };
+    Some((
+        code,
+        amount(value.strip_suffix('%').unwrap_or(value))? as i64,
+    ))
+}
+impl Reading {
+    pub fn matches(&self, g: &Gear) -> bool {
+        if g.kind != "符文"
+            || self.title != format!("{}符文({})", g.group, g.slot)
+            || self.level != g.level
+            || self.main != (g.main, g.value as i64)
+        {
+            return false;
+        }
+        let mut stats: Vec<_> = g
+            .innate
+            .iter()
+            .map(|(k, v)| (*k, *v as i64))
+            .chain(g.subs.iter().map(|s| (s.code, (s.base + s.grind) as i64)))
+            .collect();
+        stats.sort();
+        stats == self.lines
+    }
+    pub fn upgraded(&self, g: &Gear, target: i64) -> Option<Gear> {
+        if self.title != format!("{}符文({})", g.group, g.slot)
+            || self.level != target
+            || self.main.0 != g.main
+            || self.main.1 <= g.value as i64
+        {
+            return None;
+        }
+        let mut next = g.clone();
+        next.level = target;
+        next.value = self.main.1 as f64;
+        let mut changes = 0;
+        for &(code, value) in &self.lines {
+            if let Some(s) = next.subs.iter_mut().find(|s| s.code == code) {
+                let delta = value as f64 - s.base - s.grind;
+                if delta < 0. {
+                    return None;
+                }
+                if delta > 0. {
+                    changes += 1;
+                    s.base += delta
+                }
+            } else if !g
+                .innate
+                .is_some_and(|(k, v)| k == code && v as i64 == value)
+            {
+                if next.subs.len() >= 4 {
+                    return None;
+                }
+                changes += 1;
+                next.subs.push(crate::gear::Stat {
+                    code,
+                    base: value as f64,
+                    grind: 0.,
+                    converted: false,
+                })
+            }
+        }
+        (changes == 1 && self.matches(&next)).then_some(next)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Quote {
+    pub rune: Reading,
+    pub goal: i64,
+    pub cost: u64,
+    pub balance: u64,
+}
+impl Frame {
+    pub fn reading(&self) -> Option<Reading> {
+        let modal = match self.page() {
+            Page::Upgrade => true,
+            Page::Detail => false,
+            _ => return None,
+        };
+        let name = if modal {
+            self.region(270, 383, 866, 451)
+        } else {
+            self.region(996, 6, 1440, 77)
+        };
+        let (level, rest) = if let Some(s) = name.strip_prefix('+') {
+            let n = s.bytes().take_while(u8::is_ascii_digit).count();
+            (amount(&s[..n])? as i64, &s[n..])
+        } else {
+            (0, name.as_str())
+        };
+        let title = rest.rsplit('的').next()?.to_owned();
+        let main = stat(&if modal {
+            self.region(884, 360, 1139, 407)
+        } else {
+            self.region(1035, 87, 1336, 134)
+        })?;
+        let mut lines = Vec::new();
+        let mut push = |s: String| -> Option<()> {
+            if !s.is_empty() {
+                lines.push(stat(&s)?)
+            }
+            Some(())
+        };
+        if modal {
+            for y in [432, 472, 512, 552, 592] {
+                push(self.region(876, y - 20, 1145, y + 20))?
+            }
+        } else {
+            push(self.region(1035, 134, 1336, 180))?;
+            for y in [215, 249, 283, 317] {
+                push(self.region(893, y - 17, 1336, y + 17))?
+            }
+        }
+        lines.sort();
+        if lines.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
+        Some(Reading {
+            title,
+            level,
+            main,
+            lines,
+        })
+    }
+    pub fn quote(&self) -> Option<Quote> {
+        if self.page() != Page::Upgrade {
+            return None;
+        }
+        let goal = self.region(510, 477, 640, 543);
+        Some(Quote {
+            rune: self.reading()?,
+            goal: amount(goal.strip_prefix('+')?)? as i64,
+            cost: amount(&self.region(611, 658, 810, 717))?,
+            balance: amount(&self.region(1091, 737, 1287, 806))?,
+        })
+    }
+    pub fn inventory_count(&self) -> Option<usize> {
+        let s = self.region(1298, 421, 1454, 477);
+        let (a, b) = s.split_once('/')?;
+        (amount(a)? <= amount(b)?).then_some(amount(b)? as usize)
+    }
+    // Find the repeated bands of six star icons. A partial row is never clicked.
+    pub fn cells(&self) -> Vec<(i32, i32)> {
+        let mut cells = vec![];
+        if self.page() != Page::Grid {
+            return cells;
+        }
+        for col in 0..8 {
+            let x = 744 + col * 102;
+            let mut start = None;
+            for y in 484..997 {
+                let mut hits = 0;
+                for u in x - 41..x + 41 {
+                    let (r, g, b) = self.pixel(u, y);
+                    if r > 195 && ((g > 148 && b < 137) || (b > 149 && g < 158)) {
+                        hits += 1
+                    }
+                }
+                if hits >= 28 {
+                    start.get_or_insert(y);
+                } else if let Some(top) = start.take() {
+                    if (4..=16).contains(&(y - top)) && top <= 939 {
+                        let center = (top + y) / 2 + 31;
+                        // A star row must have a dark outline and a gold/brown rune below.
+                        if (x - 32..x + 33)
+                            .filter(|&u| self.pixel(u, center).0 < 164)
+                            .count()
+                            >= 15
+                        {
+                            cells.push((x as i32, center as i32));
+                            discard_duplicate(&mut cells);
+                        }
+                    }
+                }
+            }
+        }
+        cells.sort_by_key(|&(x, y)| (y / 15, x));
+        cells
+    }
+    pub fn grid_key(&self) -> Vec<u8> {
+        (497..982)
+            .step_by(12)
+            .flat_map(|y| (712..1504).step_by(12).map(move |x| self.pixel(x, y).0))
+            .collect()
+    }
+}
+fn discard_duplicate(cells: &mut Vec<(i32, i32)>) {
+    let n = cells.len();
+    if n >= 2 && cells[n - 2].0 == cells[n - 1].0 && cells[n - 1].1 - cells[n - 2].1 < 82 {
+        cells.pop();
+    }
+}
+
+impl Frame {
+    pub fn candidate(&self, (x, y): (i32, i32), zero_only: bool) -> bool {
+        let mut brown = 0;
+        let mut white = 0;
+        for dy in 19..39 {
+            for dx in 18..38 {
+                let (r, g, b) = self.pixel((x + dx) as usize, (y + dy) as usize);
+                if r > g && g > b && r > 90 && r as i32 - b as i32 > 40 {
+                    brown += 1;
+                }
+                let (r, g, b) = self.pixel((x - dx) as usize, (y + dy) as usize);
+                if r > 186 && g > 186 && b > 186 {
+                    white += 1;
+                }
+            }
+        }
+        brown >= 340 && (!zero_only || white < 15)
+    }
+    pub fn balance(&self) -> Option<u64> {
+        amount(&self.region(1091, 737, 1287, 806))
+    }
+    pub fn quality(&self) -> Option<i64> {
+        match self.region(1360, 77, 1540, 129).as_str() {
+            "传说" => Some(5),
+            "英雄" => Some(4),
+            "稀有" => Some(3),
+            "魔法" => Some(2),
+            "普通" => Some(1),
+            _ => None,
+        }
     }
 }
