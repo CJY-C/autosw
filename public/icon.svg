@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="120" fill="#142a28"/>
+<path fill="#a5efbf" fill-rule="evenodd" d="M256 48 438 353 256 462 74 353ZM256 188 162 341 256 394 350 341Z"/>
+<path fill="#f6bf69" d="m256 254 36 59-36 22-36-22z"/>
+</svg>

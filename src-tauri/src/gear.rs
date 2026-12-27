@@ -1,0 +1,289 @@
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Stat {
+    pub code: i64,
+    pub base: f64,
+    pub grind: f64,
+    pub converted: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Gear {
+    pub id: String,
+    pub kind: String,
+    pub group: String,
+    pub slot: i64,
+    pub stars: i64,
+    pub quality: i64,
+    pub level: i64,
+    pub main: i64,
+    pub value: f64,
+    pub innate: Option<(i64, f64)>,
+    pub subs: Vec<Stat>,
+    pub protected: Vec<String>,
+    pub warnings: Vec<String>,
+}
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct Profile {
+    pub account: String,
+    pub name: String,
+    pub items: Vec<Gear>,
+}
+
+fn int(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_str()?.parse().ok())
+}
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|n| *n >= 0.)
+}
+fn flag(v: &Value) -> Option<bool> {
+    v.as_bool().or_else(|| match int(v)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    })
+}
+fn id(v: &Value) -> Option<i64> {
+    int(v).filter(|x| *x > 0)
+}
+fn set(x: i64) -> Option<&'static str> {
+    Some(match x {
+        1 => "元气",
+        2 => "守护",
+        3 => "迅速",
+        4 => "刀刃",
+        5 => "激怒",
+        6 => "集中",
+        7 => "忍耐",
+        8 => "猛攻",
+        10 => "绝望",
+        11 => "吸血",
+        13 => "暴走",
+        14 => "应报",
+        15 => "意志",
+        16 => "保护",
+        17 => "反击",
+        18 => "破坏",
+        19 => "斗志",
+        20 => "决心",
+        21 => "强化",
+        22 => "命中",
+        23 => "宽容",
+        24 => "封印",
+        25 => "无形",
+        _ => return None,
+    })
+}
+
+fn refs(data: &Value, key: &str, field: &str) -> Option<HashSet<i64>> {
+    data[key]
+        .as_array()?
+        .iter()
+        .map(|v| id(&v[field]).or_else(|| id(&v["rid"])).or_else(|| id(v)))
+        .collect()
+}
+struct Context {
+    art: bool,
+    locks: Option<HashSet<i64>>,
+    arena: Option<HashSet<i64>>,
+}
+impl Context {
+    fn parse(&self, v: &Value, equipped: bool) -> Result<Gear> {
+        let art = self.art;
+        let n = |key: &str| int(&v[key]).unwrap_or(-1);
+        let raw = if art {
+            id(&v["rid"]).or_else(|| id(&v["artifact_id"]))
+        } else {
+            id(&v["rune_id"])
+        }
+        .ok_or("装备缺少 ID，未保存快照")?;
+        let mut protected = vec![];
+        let mut warnings = vec![];
+        if equipped || n("occupied_id") > 0 || n("unit_id") > 0 {
+            protected.push("已装备".into())
+        }
+        match &self.arena {
+            None => warnings.push("缺少完整 RTA 装备信息".into()),
+            Some(s) if s.contains(&raw) => protected.push("RTA 装备".into()),
+            _ => (),
+        }
+        let locked = flag(&v["locked"])
+            .or_else(|| flag(&v["is_locked"]))
+            .or_else(|| flag(&v["lock"]));
+        if locked == Some(true) || self.locks.as_ref().is_some_and(|s| s.contains(&raw)) {
+            protected.push("已锁定或标记".into())
+        } else if locked.is_none() && self.locks.is_none() {
+            warnings.push("锁定状态未知".into())
+        }
+        let slot = n(if art { "type" } else { "slot_no" });
+        let group = if art {
+            match (slot, n("attribute"), n("unit_style")) {
+                (1, 1..=5, _) => Some(["", "水", "火", "风", "光", "暗"][n("attribute") as usize]),
+                (2, _, 1..=4) => {
+                    Some(["", "攻击型", "防御型", "体力型", "辅助型"][n("unit_style") as usize])
+                }
+                _ => None,
+            }
+        } else {
+            set(n("set_id"))
+        };
+        if group.is_none() {
+            warnings.push("未知套装或神器类别".into())
+        }
+        let stars = if art { 0 } else { n("class") % 10 };
+        let rank = if art {
+            int(&v["natural_rank"]).unwrap_or(n("rank"))
+        } else {
+            n("extra")
+        };
+        let quality = rank % 10;
+        if !matches!(rank,1..=5|11..=15) || (!art && !matches!(n("class"), 6 | 16)) {
+            warnings.push("未知品质或非六星符文".into())
+        }
+        let level = n(if art { "level" } else { "upgrade_curr" });
+        let pri = &v[if art { "pri_effect" } else { "pri_eff" }];
+        let main = int(&pri[0]).unwrap_or(-1);
+        let value = number(&pri[1]).unwrap_or(-1.);
+        if !(1..=5).contains(&quality)
+            || !(0..=15).contains(&level)
+            || value <= 0.
+            || (!art && (!(1..=6).contains(&slot) || stars != 6))
+            || (art && level != 15)
+        {
+            warnings.push("等级、星级或品质不适用".into())
+        }
+        let innate = if art {
+            None
+        } else {
+            match int(&v["prefix_eff"][0]) {
+                Some(0) | None => None,
+                Some(c) => Some((c, number(&v["prefix_eff"][1]).unwrap_or(-1.))),
+            }
+        };
+        let mut subs = Vec::new();
+        for e in v[if art { "sec_effects" } else { "sec_eff" }]
+            .as_array()
+            .ok_or("装备缺少副属性列表")?
+        {
+            let code = int(&e[0]).unwrap_or(-1);
+            if code == 0 {
+                continue;
+            }
+            let base = number(&e[1]).unwrap_or(-1.);
+            let grind = if art {
+                0.
+            } else {
+                number(&e[3]).unwrap_or(-1.)
+            };
+            let changed = int(&e[if art { 4 } else { 2 }]);
+            if changed.is_none()
+                || (!art && !matches!(changed, Some(0 | 1)))
+                || grind < 0.
+                || base <= 0.
+                || subs.iter().any(|s: &Stat| s.code == code)
+            {
+                warnings.push("副属性数据不完整或重复".into())
+            }
+            subs.push(Stat {
+                code,
+                base,
+                grind,
+                converted: changed.is_some_and(|x| x != 0),
+            })
+        }
+        if subs.iter().any(|s| s.converted) || n("variation") > 0 {
+            protected.push("已转换或使用宝石".into())
+        }
+        if subs.len() > 4
+            || subs.len()
+                < if art {
+                    4
+                } else {
+                    (level / 3).max(quality - 1).clamp(0, 4) as usize
+                }
+        {
+            warnings.push("副属性数量异常".into())
+        }
+        let kind = if art { "神器" } else { "符文" }.to_string();
+        Ok(Gear {
+            id: format!("{kind}-{raw}"),
+            kind,
+            group: group.unwrap_or("未知").into(),
+            slot,
+            stars,
+            quality,
+            level,
+            main,
+            value,
+            innate,
+            subs,
+            protected,
+            warnings,
+        })
+    }
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Profile> {
+    let data: Value = serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes))
+        .map_err(|_| "无法解析 JSON，请确认文件写入完成")?;
+    let info = &data["wizard_info"];
+    let account = id(&info["wizard_id"])
+        .ok_or("请选择 SWEX 完整账号 JSON")?
+        .to_string();
+    let name = info["wizard_name"].as_str().unwrap_or("召唤师").to_owned();
+    let units = data["unit_list"].as_array().ok_or("缺少魔灵列表")?;
+    let mut items = BTreeMap::new();
+    for (key, singular, field) in [
+        ("runes", "rune", "rune_id"),
+        ("artifacts", "artifact", "artifact_id"),
+    ] {
+        let ctx = Context {
+            art: key == "artifacts",
+            locks: refs(&data, &format!("{singular}_lock_list"), field),
+            arena: refs(&data, &format!("world_arena_{singular}_equip_list"), field),
+        };
+        let inventory = data[key]
+            .as_array()
+            .ok_or_else(|| format!("缺少完整仓库 {key}"))?;
+        let mut add = |v: &Value, used| -> Result<()> {
+            let mut gear = ctx.parse(v, used)?;
+            if let Some(mut prev) = items.insert(gear.id.clone(), gear.clone()) {
+                for reason in &prev.protected {
+                    if !gear.protected.contains(reason) {
+                        gear.protected.push(reason.clone())
+                    }
+                }
+                prev.protected = gear.protected.clone();
+                if prev != gear {
+                    return Err(format!("{} 数据冲突", gear.id));
+                }
+                items.insert(gear.id.clone(), gear);
+            }
+            Ok(())
+        };
+        for v in inventory {
+            add(v, false)?
+        }
+        for unit in units {
+            if !unit.is_object() {
+                return Err("魔灵记录异常".into());
+            }
+            if let Some(v) = unit.get(key) {
+                for entry in v.as_array().ok_or("已装备列表异常")? {
+                    add(entry, true)?
+                }
+            }
+        }
+    }
+    if items.is_empty() {
+        return Err("未找到装备，保留上次数据".into());
+    }
+    Ok(Profile {
+        account,
+        name,
+        items: items.into_values().collect(),
+    })
+}

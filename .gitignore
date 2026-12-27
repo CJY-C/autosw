@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.sqlite*
+*.json
+!package*.json
+!tsconfig.json
+!src-tauri/tauri.conf.json
+!src-tauri/capabilities/*.json
+!examples/demo.json
