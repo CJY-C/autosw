@@ -325,9 +325,13 @@ impl Frame {
         })
     }
     pub fn inventory_count(&self) -> Option<usize> {
+        self.counts().map(|(_, total)| total)
+    }
+    fn counts(&self) -> Option<(usize, usize)> {
         let s = self.region(1298, 421, 1454, 477);
         let (a, b) = s.split_once('/')?;
-        (amount(a)? <= amount(b)?).then_some(amount(b)? as usize)
+        let (visible, total) = (amount(a)? as usize, amount(b)? as usize);
+        (visible <= total).then_some((visible, total))
     }
     // Find the repeated bands of six star icons. A partial row is never clicked.
     pub fn cells(&self) -> Vec<(i32, i32)> {
@@ -363,6 +367,27 @@ impl Frame {
                     }
                 }
             }
+        }
+        // The orange edge of an empty cell can look like a line of stars.
+        // Short lists never scroll. Validate both the row centre and the
+        // item index against the filtered count. Long lists may be between
+        // rows while scrolling, so infer their vertical offset by consensus.
+        let aligned = |y: i32, anchor: i32| {
+            let phase = (2 * (y - anchor)).rem_euclid(205);
+            phase.min(205 - phase) <= 12
+        };
+        if let Some((n, _)) = self.counts().filter(|(n, _)| *n <= 40) {
+            cells.retain(|&(x, y)| {
+                let row = (2 * (y - 533) + 102).div_euclid(205);
+                let column = (x - 744) / 102;
+                aligned(y, 533) && row >= 0 && row * 8 + column < n as i32
+            });
+        } else if let Some((_, anchor)) = cells
+            .iter()
+            .copied()
+            .max_by_key(|&(_, anchor)| cells.iter().filter(|(_, y)| aligned(*y, anchor)).count())
+        {
+            cells.retain(|&(_, y)| aligned(y, anchor));
         }
         cells.sort_by_key(|&(x, y)| (y / 15, x));
         cells

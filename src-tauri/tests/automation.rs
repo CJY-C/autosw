@@ -310,3 +310,21 @@ fn three_runes_across_scrolls_respect_shared_budget() {
     assert_eq!(t.spent, 540000);
     assert_eq!(t.done, ids);
 }
+
+#[test]
+fn short_filtered_grid_ignores_gold_edges_and_empty_tail() {
+    let mut f = grid();
+    f.words[3].text = "29/4550".into();
+    for row in 0..4 {
+        for col in 0..8 {
+            let top = 500 + row * 102 + if col > 5 && row == 3 { 36 } else { 0 };
+            for y in top..top + 8 {
+                for x in 710 + col * 102..770 + col * 102 {
+                    gold(&mut f, x, y)
+                }
+            }
+        }
+    }
+    assert_eq!(f.inventory_count(), Some(4550));
+    assert_eq!(f.cells().len(), 29);
+}
