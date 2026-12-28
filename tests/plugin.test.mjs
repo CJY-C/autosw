@@ -12,7 +12,6 @@ const batch = JSON.parse(
 function init(t) {
   const proxy = new EventEmitter();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "swex-plugin-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const config = {
     Config: {
       Plugins: { AutoSWReview: { enabled: false } },
@@ -20,6 +19,10 @@ function init(t) {
     },
   };
   const messages = [];
+  t.after(() => {
+    config.Config.Plugins.AutoSWReview.enabled = false;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   proxy.log = (x) => messages.push(x.message);
   plugin.init(proxy, config);
   const fire = (req = {}, resp = {}) =>
@@ -41,6 +44,10 @@ function init(t) {
     fire,
     read,
     messages,
+    signal: () => {
+      const p = path.join(dir, ".autosw-review.status");
+      return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : null;
+    },
     on: () => {
       config.Config.Plugins.AutoSWReview.enabled = true;
     },
@@ -88,6 +95,87 @@ test("multiple same-second events, sell and partial results", (t) => {
     results.map((e) => e.action),
     ["upgrade_runes", "sell_rune", ...Array(4).fill("review_required")],
   );
-  assert.equal(messages.length, 4);
+  assert.equal(messages.filter((s) => s.includes("不完整")).length, 4);
   assert.equal(results[2].runes, undefined);
+});
+test("self-check without a game action, then one rune through the batch entry point", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { fire, read, on, signal } = init(t);
+  assert.equal(signal(), null);
+  on();
+  t.mock.timers.tick(2500);
+  assert.equal(signal().outcome, "ready");
+  assert.equal(signal().activity, 0);
+  assert.deepEqual(read(), []);
+  fire({ command: "HubUserLogin" }, { token: "private-field" });
+  assert.ok(signal().activity);
+  assert.deepEqual(read(), []);
+  const r = batch.runes[0];
+  fire(
+    { command: "UpgradeRuneList_v2", rune_info_list: [{ rune_id: r.rune_id }] },
+    { upgrade_result_list: [{ rune_info: r }] },
+  );
+  assert.equal(read()[0].runes.length, 1);
+  assert.equal(signal().outcome, "sent");
+  assert.equal(signal().count, 1);
+  assert.deepEqual(Object.keys(signal()).sort(), [
+    "activity",
+    "count",
+    "outcome",
+    "time",
+    "upgrade",
+    "version",
+  ]);
+  fire(
+    { command: "PowerUpRunes", rune_id_list: [r.rune_id] },
+    { result_list: [] },
+  );
+  assert.equal(signal().outcome, "partial");
+  assert.equal(read()[1].action, "review_required");
+});
+test("support the two SWEX spellings of UpgradeRune_v2", (t) => {
+  const { fire, read, on } = init(t);
+  on();
+  const rune = batch.runes[0];
+  for (const command of ["upgradeRune_v2", "UpgradeRune_v2"])
+    fire({ command, rune_id: rune.rune_id }, { rune });
+  assert.deepEqual(
+    read().map((r) => r.runes[0]),
+    [rune, rune],
+  );
+});
+
+test("batch result containers may change without losing grid order or leaking other fields", (t) => {
+  const { fire, read, on } = init(t);
+  on();
+  const first = batch.runes[0],
+    second = batch.runes[1];
+  const req = {
+    command: "PowerUpItemList",
+    rune_upgrade_list: [
+      { rune_id: first.rune_id },
+      { rune_id: second.rune_id },
+    ],
+  };
+  fire(req, {
+    nestedPowerUpResults: [
+      { newItem: { ...second, note: "secret" } },
+      { newItem: first },
+    ],
+    unrelated: { token: "secret" },
+  });
+  const [a] = read();
+  assert.deepEqual(
+    a.rune_id_list,
+    [first, second].map((r) => String(r.rune_id)),
+  );
+  assert.deepEqual(a.runes, [second, first]);
+  assert.ok(!JSON.stringify(a).includes("secret"));
+  fire(req, { nestedPowerUpResults: [first] });
+  assert.equal(read()[1].action, "review_required");
+  fire(
+    { command: "HubUserLogin", rune_id_list: [first.rune_id] },
+    { runes: [first] },
+  );
+  assert.equal(read().length, 2);
 });

@@ -13,6 +13,7 @@ use std::{
 };
 
 mod events;
+mod stages;
 pub use events::is_event;
 
 const LIMIT: usize = 30;
@@ -33,17 +34,26 @@ struct Sample {
     after: Option<Gear>,
     sold: bool,
     issue: Option<String>,
+    /// A screen estimate belongs to this review, never to the SWEX overlay.
+    #[serde(default)]
+    screen: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Session {
     number: u64,
     time: u64,
+    #[serde(default)]
+    started_ms: u64,
+    #[serde(default)]
+    screen_ms: u64,
     source: String,
     goal: Option<i64>,
     open: bool,
     #[serde(default)]
     unexpected: bool,
     entries: Vec<Sample>,
+    #[serde(default)]
+    previous: Option<u64>,
 }
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 pub(crate) struct Book {
@@ -69,11 +79,13 @@ pub struct Review {
 pub struct BatchView {
     pub number: u64,
     pub time: u64,
+    pub started_ms: u64,
     pub source: String,
     pub goal: Option<i64>,
     pub open: bool,
     pub unexpected: bool,
     pub entries: Vec<ResultView>,
+    pub previous: Option<u64>,
 }
 #[derive(Serialize)]
 pub struct ResultView {
@@ -83,6 +95,7 @@ pub struct ResultView {
     pub after: Option<Row>,
     pub sold: bool,
     pub issue: Option<String>,
+    pub screen: bool,
 }
 fn by_id(profile: &Profile) -> HashMap<&str, &Gear> {
     profile
@@ -196,15 +209,16 @@ impl Book {
             .iter()
             .map(|r| (r.gear.id.as_str(), &r.gear))
             .collect();
-        let score = |gear: Gear| Row {
-            decision: cfg.evaluate_with(
-                &gear,
-                self.trails
-                    .get(&gear.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-            ),
-            gear,
+        let estimates = self.screen_trails();
+        let score = |gear: Gear, screen: bool| {
+            let history = if screen { &estimates } else { &self.trails };
+            Row {
+                decision: cfg.evaluate_with(
+                    &gear,
+                    history.get(&gear.id).map(Vec::as_slice).unwrap_or_default(),
+                ),
+                gear,
+            }
         };
         let mut sessions = Vec::new();
         for b in self.sessions {
@@ -218,7 +232,7 @@ impl Book {
                     } else if cur.is_none() {
                         issue = Some("当前仓库已找不到该 ID".into())
                     } else if let (Some(after), Some(g)) = (&e.after, cur) {
-                        if !same_stats(g, after) {
+                        if !same_stats(g, after) && (!e.screen || g.level >= after.level) {
                             issue = Some("已有更新的属性，勿按此记录出售".into())
                         } else if !g.protected.is_empty() || !g.warnings.is_empty() {
                             issue = Some(
@@ -234,19 +248,26 @@ impl Book {
                 entries.push(ResultView {
                     id: e.id,
                     position: e.position,
-                    before: e.before.map(score),
-                    after: e.after.map(score),
+                    before: e.before.map(|g| score(g, e.screen)),
+                    after: e.after.map(|g| score(g, e.screen)),
                     sold: e.sold,
                     issue,
+                    screen: e.screen,
                 });
             }
             sessions.push(BatchView {
                 number: b.number,
                 time: b.time,
+                started_ms: if b.started_ms == 0 {
+                    b.time * 1000
+                } else {
+                    b.started_ms
+                },
                 goal: b.goal,
                 source: b.source,
                 open: b.open,
                 unexpected: b.unexpected,
+                previous: b.previous,
                 entries,
             });
         }
@@ -261,21 +282,26 @@ impl Book {
         if let Some(b) = self.sessions.first_mut() {
             b.open = false
         }
+        let started_ms = millis(SystemTime::now());
         self.sessions.insert(
             0,
             Session {
                 number,
-                time: millis(SystemTime::now()) / 1000,
+                time: started_ms / 1000,
+                started_ms,
+                screen_ms: 0,
                 source: source.into(),
                 goal,
                 open: goal.is_some(),
                 unexpected: false,
                 entries,
+                previous: None,
             },
         );
         self.sessions.truncate(12);
     }
     fn update(&mut self, source: &str, mut received: Vec<Sample>) {
+        received.retain(|incoming| !self.reconcile_screen(source, incoming));
         if received.is_empty() {
             return;
         }
@@ -284,6 +310,7 @@ impl Book {
                 if let Some(expected) = wait.entries.iter_mut().find(|e| e.id == incoming.id) {
                     if let (Some(before), Some(after)) = (&expected.before, &incoming.after) {
                         expected.issue = issue(before, after).or(incoming.issue);
+                        expected.screen = false;
                         if wait.goal.is_some_and(|n| after.level > n) {
                             expected.issue = Some("实际强化超过目标档位".into());
                             wait.unexpected = true;
@@ -312,6 +339,7 @@ impl Book {
         next: &Profile,
         modified: u64,
     ) -> Result<()> {
+        self.check_screen_profile(next, modified);
         if let Some(prev) = previous {
             self.apply(prev);
             let old = by_id(prev);
@@ -340,6 +368,7 @@ impl Book {
                         sold: false,
                         position: None,
                         issue: issue(a, g),
+                        screen: false,
                     });
                 }
             }
@@ -422,6 +451,7 @@ impl Store {
                 sold: false,
                 position: Some(p.position),
                 issue: None,
+                screen: false,
             });
         }
         let mut b = self.book(account)?;
@@ -448,9 +478,8 @@ pub struct Identified {
     pub row: Row,
     pub provisional: bool,
 }
-// Screen matches are ephemeral. Never write OCR values to the SWEX profile,
-// history, sale state or a pending plan. Include protected and unselected
-// duplicates when checking uniqueness.
+// This lookup is side-effect free. Include protected and unselected
+// duplicates when checking uniqueness. Screen history is only for review.
 impl Store {
     pub fn identify_review(
         &self,
@@ -467,8 +496,20 @@ impl Store {
             .sessions
             .first()
             .filter(|s| s.open && s.goal == Some(reading.level));
+        let book = self.book(account)?;
+        let estimates = book.screen_trails();
         let mut found = None;
         for mut row in report.items {
+            if let Some(last) = estimates.get(&row.gear.id).and_then(|t| t.last()) {
+                if last.level > row.gear.level
+                    && same_identity(&row.gear, last)
+                    && row.gear.protected.is_empty()
+                    && row.gear.warnings.is_empty()
+                {
+                    row.gear = last.clone();
+                    row.decision = report.config.evaluate_with(last, &estimates[&last.id]);
+                }
+            }
             let g = &row.gear;
             let provisional = !reading.matches(g);
             let mut observed = None;
@@ -482,6 +523,23 @@ impl Store {
                 let Some(next) = reading.upgraded(g, reading.level) else {
                     continue;
                 };
+                // At +3..+12 the six-star main-stat gain is deterministic.
+                // Reject dropped digits or a neighboring OCR value even if
+                // the substats alone could match the selected rune.
+                let gain = match g.main {
+                    1 => 120,
+                    3 | 5 => 8,
+                    8 => 2,
+                    10 => 4,
+                    2 | 4 | 6 | 9 | 11 | 12 => 3,
+                    _ => continue,
+                };
+                if g.stars != 6
+                    || reading.level > 12
+                    || next.value != g.value + ((reading.level - g.level) * gain) as f64
+                {
+                    continue;
+                }
                 observed = Some(next);
             }
             if found.is_some() {
@@ -495,10 +553,14 @@ impl Store {
                 }) {
                     return Err("可能与本批以外的符文混淆，等待导出".into());
                 }
-                let mut book = self.book(account)?;
-                let trail = book.trails.entry(g.id.clone()).or_default();
+                let mut trail = estimates
+                    .get(&g.id)
+                    .or_else(|| book.trails.get(&g.id))
+                    .cloned()
+                    .unwrap_or_default();
+                trail.retain(|prior| prior.level / 3 < g.level / 3);
                 trail.push(g.clone());
-                row.decision = report.config.evaluate_with(&next, trail);
+                row.decision = report.config.evaluate_with(&next, &trail);
                 if row.decision.rolls.is_none() {
                     return Err("读数与强化范围不符".into());
                 }

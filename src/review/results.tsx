@@ -14,6 +14,7 @@ import {
 } from "../types";
 import {
   changes,
+  carryOptions,
   displayKey,
   location,
   Order,
@@ -39,6 +40,8 @@ type ResultProps = {
   latest: boolean;
   stop: () => void;
   busy: boolean;
+  advance: (picks: { id: string; position: number }[]) => void;
+  selectBatch: () => void;
 };
 export function Results({
   account,
@@ -48,6 +51,8 @@ export function Results({
   stop,
   busy,
   seen,
+  advance,
+  selectBatch,
 }: ResultProps) {
   const [order, sort] = useOrder(account, "results", c, resultDefault);
   const [manual, adjust] = useState<string[]>([]);
@@ -56,15 +61,52 @@ export function Results({
   const [checked, confirm] = useState("");
   const [only, filter] = useState(false);
   const [focus, show] = useState("");
-  const { count, total, sell } = summary(b);
+  const [adjusting, setAdjusting] = useState(false);
+  const [overrides, setOverrides] = useState(new Map<string, boolean>());
+  const estimated = b.entries.filter((e) => e.screen).length;
+  const { count, total } = summary(b);
   const aligned = latest && ready(b);
   const scanned = aligned ? scanOrder(b, seen) : null;
-  const effective = ready(b) ? order : { ...order, key: "sequence" as const };
-  const cells = orderResults(b, effective, manual);
+  const effective =
+    ready(b) || (!b.open && count === total && !b.unexpected)
+      ? order
+      : { ...order, key: "sequence" as const };
+  const sorted = orderResults(b, effective, manual);
+  const { goal, options, picks } = carryOptions(b, sorted, overrides);
+  const retained = new Set(
+    picks
+      .filter((p) => verdict(sorted[p.position - 1].entry) === "出售")
+      .map((p) => p.id),
+  );
+  // A deliberate keep must disappear from every positional sale hint.
+  // The user's rules and the saved evaluation stay unchanged.
+  const cells = sorted.map((cell) => {
+    const { entry } = cell;
+    if (!retained.has(entry.id) || !entry.after) return cell;
+    return {
+      ...cell,
+      entry: {
+        ...entry,
+        after: {
+          ...entry.after,
+          action: "保留",
+          reasons: ["本批手动保留，原建议出售", ...entry.after.reasons],
+        },
+      },
+    };
+  });
+  const stage = b.goal ?? (goal ? goal - 3 : b.entries[0]?.after?.level);
+  const complete = latest && !b.open && total <= 30 && !b.unexpected;
   const list = cells.map((x) => x.entry.id);
-  const proof = JSON.stringify([b.number, effective, list]);
-  const verified = aligned && checked === proof && !edit;
   const sales = cells.filter(({ entry }) => verdict(entry) === "出售");
+  const sell = sales.length;
+  const proof = JSON.stringify([
+    b.number,
+    effective,
+    list,
+    sales.map((s) => s.entry.id),
+  ]);
+  const verified = aligned && checked === proof && !edit && !adjusting;
   const active =
     cells.find(({ entry }) => entry.id === focus) ??
     sales[0] ??
@@ -78,20 +120,22 @@ export function Results({
       ? "本次变动超过游戏一批的数量，请按属性核对。"
       : !latest
         ? "历史批次仅用于查看前后变化。"
-        : !ready(b)
-          ? b.open
-            ? "等待完整结果。按选批顺序占位，集齐后按强化后的属性排序。"
-            : "未集齐结果，请按属性核对。"
-          : edit
-            ? from
-              ? "再点另一格进行交换。"
-              : "依次点击要交换的两个格子。"
-            : verified
-              ? "已核对。请保持游戏排序和筛选不变，已售格仍占位。"
-              : "对照游戏结果窗口的总数、排序方向和每一格。" +
-                (tied
-                  ? "有 " + tied + " 枚同值，按 ID 预排，可用校序交换格位。"
-                  : "");
+        : estimated
+          ? "含屏读估算，请逐枚核对属性。收到 SWEX 结果后自动核实。"
+          : !ready(b)
+            ? b.open
+              ? "等待完整结果。按选批顺序占位，集齐后按强化后的属性排序。"
+              : "未集齐结果，请按属性核对。"
+            : edit
+              ? from
+                ? "再点另一格进行交换。"
+                : "依次点击要交换的两个格子。"
+              : verified
+                ? "已核对。请保持游戏排序和筛选不变，已售格仍占位。"
+                : "对照游戏结果窗口的总数、排序方向和每一格。" +
+                  (tied
+                    ? "有 " + tied + " 枚同值，按 ID 预排，可用校序交换格位。"
+                    : "");
   function reorder(next: Order) {
     sort(next);
     confirm("");
@@ -101,6 +145,11 @@ export function Results({
   }
   function click(id: string) {
     show(id);
+    if (adjusting && !edit) {
+      const option = options.find((o) => o.id === id);
+      if (option) setOverrides(new Map(overrides).set(id, !option.picked));
+      return;
+    }
     if (!edit) return;
     if (!from) {
       grab(id);
@@ -117,23 +166,40 @@ export function Results({
   );
   const columns = 5;
   return (
-    <section>
+    <section className="stage-results">
       <div className="toolbar">
         <h2>
           第 {b.number} 批 {b.goal ? "· +" + b.goal : ""}
         </h2>
         <p className="mr-auto">
-          {stamp(b.time)} · {b.source}
+          <span className="wide-only">{stamp(b.time)} · </span>
+          {b.previous ? "接第 " + b.previous + " 批 · " : ""}
+          {estimated ? "屏读 " + estimated + " 枚待核实" : b.source}
         </p>
         {b.open && (
           <Button variant="outline" onClick={stop} disabled={busy}>
             结束等待
           </Button>
         )}
+        {complete && (!goal || !options.length) && (
+          <Button variant="outline" onClick={selectBatch}>
+            选下一批
+          </Button>
+        )}
       </div>
+      {latest && !!stage && [3, 6, 9, 12].includes(stage) && (
+        <div className="stage-strip" aria-label="当前强化档位">
+          {[3, 6, 9, 12].map((n) => (
+            <span key={n} className={n === stage ? "now" : ""}>
+              +{n}
+              {n === stage && (b.open ? " 等待" : n === 12 ? " 终档" : " 复评")}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="batch-counts" aria-live="polite">
         <div>
-          <small>收到结果</small>
+          <small>{estimated ? "已读结果" : "收到结果"}</small>
           <strong>
             {count} / {total}
           </strong>
@@ -150,83 +216,136 @@ export function Results({
           <i style={{ width: (count / total) * 100 + "%" }} />
         </div>
       )}
-      {b.open && (
-        <p className="mb-3">
-          已收到 {count} 枚。等待同一账号的 SWEX 结果或新整仓
-          JSON，关掉本页后仍会在导入时复评。
+      {latest && goal && !!options.length && (
+        <div className="stage-next">
+          <div className="toolbar">
+            <b className="mr-auto">
+              留下 {picks.length} / {total} 枚
+            </b>
+            <Button
+              variant="outline"
+              disabled={edit}
+              onClick={() => {
+                confirm("");
+                setAdjusting(!adjusting);
+              }}
+            >
+              {adjusting ? "完成调整" : "调整去留"}
+            </Button>
+            <Button
+              disabled={busy || !picks.length || edit || adjusting}
+              onClick={() => advance(picks)}
+            >
+              跟踪 +{goal} · {picks.length} 枚
+            </Button>
+          </div>
+          <p>
+            {adjusting ? (
+              "点格子调整是否带入下一档。灰色格不可选。"
+            ) : (
+              <span className="wide-only">
+                默认带入保留和强化。请在游戏中处理出售，再跟踪下一档。
+              </span>
+            )}
+            {!!retained.size && (
+              <b className="caution">
+                {" "}
+                已手动保留 {retained.size} 枚，已从本批出售清单移除。
+              </b>
+            )}
+          </p>
+        </div>
+      )}
+      {complete && stage === 12 && (
+        <p className="my-2 wide-only">
+          已到 +12，副属性强化结束。按下方建议处理后可选下一批。
         </p>
       )}
       {total <= 30 && (
         <>
-          <div className="toolbar">
-            <b>游戏结果排序</b>
-            <Sorter c={c} result value={order} change={reorder} />
-            {scanned && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  reorder({ ...order, key: "manual" });
-                  adjust(scanned);
-                }}
-              >
-                采用读取顺序
-              </Button>
-            )}
-            {aligned && (
-              <Button
-                variant={edit ? "default" : "outline"}
-                onClick={() => {
-                  calibrate(!edit);
-                  confirm("");
-                  grab("");
-                }}
-              >
-                <ArrowRightLeft />
-                {edit ? "完成校序" : "校序"}
-              </Button>
-            )}
-            {aligned && !edit && (
-              <label className="check-order ml-auto">
-                <input
-                  type="checkbox"
-                  checked={verified}
-                  onChange={(e) => confirm(e.target.checked ? proof : "")}
-                />{" "}
-                已核对数量与格序
-              </label>
-            )}
-          </div>
-          <p className="my-2">{resultNote}</p>
+          {!b.open && (
+            <div className="toolbar result-sort">
+              <b className="wide-only">游戏结果排序</b>
+              <Sorter c={c} result value={order} change={reorder} />
+              {scanned && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    reorder({ ...order, key: "manual" });
+                    adjust(scanned);
+                  }}
+                >
+                  采用读取顺序
+                </Button>
+              )}
+              {aligned && (
+                <Button
+                  disabled={adjusting}
+                  variant={edit ? "default" : "outline"}
+                  onClick={() => {
+                    calibrate(!edit);
+                    confirm("");
+                    grab("");
+                  }}
+                >
+                  <ArrowRightLeft />
+                  {edit ? "完成校序" : "校序"}
+                </Button>
+              )}
+              {aligned && !edit && !adjusting && (
+                <label className="check-order ml-auto">
+                  <input
+                    type="checkbox"
+                    checked={verified}
+                    onChange={(e) => confirm(e.target.checked ? proof : "")}
+                  />{" "}
+                  已核对<span className="wide-only">数量与</span>格序
+                </label>
+              )}
+            </div>
+          )}
+          <p className={"my-2 " + (aligned && !edit ? "wide-only" : "")}>
+            {resultNote}
+          </p>
           {aligned && order.key === "acquired" && <p>获得顺序按 ID 推算。</p>}
           {aligned && order.key === "sequence" && (
             <p>按预选或文件中的记录顺序展示，请确认与游戏一致。</p>
           )}
-          <div className={"sale-guide " + (verified ? "verified" : "")}>
-            {verified ? (
-              sell ? (
-                <>
-                  <b>建议出售</b>
-                  {sales.map(({ entry, position }) => (
-                    <button onClick={() => show(entry.id)} key={entry.id}>
-                      #{position} · {location(position, columns)}
-                    </button>
-                  ))}
-                </>
+          {!b.open && (sell > 0 || verified) && (
+            <div className={"sale-guide " + (verified ? "verified" : "")}>
+              {verified ? (
+                sell ? (
+                  <>
+                    <b>建议出售</b>
+                    {sales.map(({ entry, position }) => (
+                      <button onClick={() => show(entry.id)} key={entry.id}>
+                        #{position} · {location(position, columns)}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  "本批没有待出售符文"
+                )
               ) : (
-                "本批没有待出售符文"
-              )
-            ) : (
-              <>
-                <Info />{" "}
-                {sell ? "下方有 " + sell + " 枚出售建议。" : "暂无出售建议。"}
-                未确认格序前请按属性核对，勿按预排格号出售。
-              </>
-            )}
-          </div>
+                <>
+                  <Info />{" "}
+                  <span className="wide-only">
+                    {sell
+                      ? "下方有 " + sell + " 枚出售建议。"
+                      : "暂无出售建议。"}
+                  </span>
+                  {estimated
+                    ? "屏读估算请按属性核对，未启用按格出售提示。"
+                    : "未确认格序前请按属性核对，勿按预排格号出售。"}
+                </>
+              )}
+            </div>
+          )}
           <div className="result-board">
             {cells.map(({ entry: e, position, start, end }) => {
               const g = (e.after ?? e.before)!;
               const action = verdict(e);
+              const option = latest && options.find((o) => o.id === e.id);
               const tie = start !== end && !verified;
               return (
                 <button
@@ -244,8 +363,11 @@ export function Results({
                     active?.entry.id === g.id ? "focused" : "",
                     e.sold ? "sold" : "",
                     from === g.id ? "swapping" : "",
+                    option && option.picked ? "next-pick" : "",
+                    adjusting && !option ? "inactive" : "",
                   ].join(" ")}
                   onClick={() => click(g.id)}
+                  aria-pressed={adjusting && option ? option.picked : undefined}
                 >
                   <span>
                     <b>
@@ -258,14 +380,24 @@ export function Results({
                             : "序 " + position}
                     </b>
                     <strong>
-                      {action}
+                      {retained.has(g.id)
+                        ? "手动留"
+                        : action === "等待" && b.goal
+                          ? "待+" + b.goal
+                          : action}
                       {action === "强化" ? " +" + g.target : ""}
                     </strong>
                   </span>
                   <b>
+                    {e.screen && "≈"}
                     {g.group}
                     {g.slot} +{g.level}
                   </b>
+                  {option && (adjusting || overrides.size > 0) && (
+                    <small className="carry-choice">
+                      {option.picked ? "✓ 带入 +" + goal : "不带入"}
+                    </small>
+                  )}
                   <small>{displayKey(g, effective, c)}</small>
                   {!received(e, b.goal) &&
                     !e.sold &&
@@ -285,9 +417,10 @@ export function Results({
                       : e.sold
                         ? "保留格位"
                         : e.position
-                          ? "仓库 #" + e.position
+                          ? (b.previous ? "上批 #" : "仓库 #") + e.position
                           : "等待读取"}
                   </small>
+                  {e.screen && <small className="caution">屏读估算</small>}
                 </button>
               );
             })}
@@ -303,7 +436,7 @@ export function Results({
             verified
               ? location(active.position, columns)
               : active.entry.position
-                ? "原仓库 #" + active.entry.position
+                ? (b.previous ? "上批 #" : "原仓库 #") + active.entry.position
                 : ""
           }
         />
@@ -349,7 +482,7 @@ export function Results({
                     {verified
                       ? "#" + position + " · " + location(position, columns)
                       : e.position
-                        ? "仓库 #" + e.position
+                        ? (b.previous ? "上批 #" : "仓库 #") + e.position
                         : "按属性核对"}
                   </button>
                   <small>{shortId(e.id)}</small>

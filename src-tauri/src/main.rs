@@ -7,6 +7,7 @@ use autosw::{
     review::Pick,
     score::{Config, CUTS},
     storage::{err, Account, Report, Store},
+    sync::{self, Activity, Health},
     watcher::{watch, Monitor},
     Result,
 };
@@ -27,7 +28,12 @@ struct App {
     normal_window: Mutex<Option<WindowSize>>,
     db: Arc<Mutex<Store>>,
     controller: Controller,
-    monitor: Mutex<Option<Monitor>>,
+    monitor: Mutex<Option<ActiveDirectory>>,
+}
+struct ActiveDirectory {
+    watcher: Monitor,
+    root: PathBuf,
+    activity: Arc<Mutex<Activity>>,
 }
 impl App {
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>> {
@@ -129,19 +135,15 @@ fn directory(app: AppHandle, path: String) -> Result<()> {
     let monitor = if path.is_empty() {
         None
     } else {
-        Some(watch(path.as_ref(), move |file| {
+        let activity = Arc::new(Mutex::new(Activity::default()));
+        let log = activity.clone();
+        let watcher = watch(path.as_ref(), move |file| {
             let result = file.and_then(|p| {
                 let state = handle.state::<App>();
                 let db = state.store()?;
-                let meta = p.metadata().map_err(err)?;
-                let key = format!("stamp:{}", p.display());
-                let stamp = format!("{:?}-{}", meta.modified().map_err(err)?, meta.len());
-                if db.get(&key)?.as_ref() == Some(&stamp) {
-                    return Ok(false);
-                }
-                let (_, changed) = db.import(&p)?;
-                db.put(&key, &stamp)?;
-                Ok(changed)
+                let (receipt, result) = db.observe(&p);
+                log.lock().map_err(err)?.record(receipt);
+                result
             });
             match result {
                 Ok(true) => {
@@ -152,11 +154,31 @@ fn directory(app: AppHandle, path: String) -> Result<()> {
                 }
                 _ => (),
             }
-        })?)
+        })?;
+        Some(ActiveDirectory {
+            watcher,
+            root: PathBuf::from(&path),
+            activity,
+        })
     };
     state.store()?.put("directory", &path)?;
     *guard = monitor;
     Ok(())
+}
+#[tauri::command]
+async fn sync_health(state: State<'_, App>, account: String) -> Result<Health> {
+    let (root, activity) = {
+        let guard = state.monitor.lock().map_err(err)?;
+        let dir = guard.as_ref().ok_or("目录监听未开启")?;
+        let activity = dir.activity.lock().map_err(err)?.clone();
+        (dir.root.clone(), activity)
+    };
+    Ok(sync::health(&root, &activity, &account))
+}
+#[tauri::command]
+fn rescan(state: State<App>) -> Result<()> {
+    let guard = state.monitor.lock().map_err(err)?;
+    guard.as_ref().ok_or("目录监听未开启")?.watcher.rescan()
 }
 #[tauri::command]
 async fn identify_review(
@@ -182,21 +204,72 @@ fn stop_review(state: State<App>, account: String, number: u64) -> Result<()> {
     state.store()?.stop_review(&account, number)
 }
 #[tauri::command]
+fn advance_review(
+    state: State<App>,
+    account: String,
+    revision: u64,
+    number: u64,
+    picks: Vec<Pick>,
+) -> Result<()> {
+    state
+        .store()?
+        .advance_review(&account, revision, number, &picks)
+}
+#[tauri::command]
+async fn record_screen(
+    state: State<'_, App>,
+    account: String,
+    revision: u64,
+    number: u64,
+    reading: autosw::automation::vision::Reading,
+) -> Result<bool> {
+    let status = state.controller.status()?;
+    if !status.running
+        || status.paused
+        || status.mode != "Inspect"
+        || status.account != account
+        || status.reading.as_ref() != Some(&reading)
+    {
+        return Err("画面已变化，请停在符文详情或结果上".into());
+    }
+    state
+        .store()?
+        .record_screen(&account, revision, number, &reading)
+}
+#[tauri::command]
+fn install_review_plugin(state: State<App>, folder: String) -> Result<()> {
+    let guard = state.monitor.lock().map_err(err)?;
+    let dir = guard
+        .as_ref()
+        .filter(|dir| dir.root == std::path::Path::new(&folder))
+        .ok_or("目录已经变化，请重新核对插件位置")?;
+    sync::install_plugin(&dir.root)
+}
+#[tauri::command]
 async fn save_review_plugin(app: AppHandle) -> Result<bool> {
-    let Some(path) = app
+    let mut dialog = app
         .dialog()
         .file()
         .add_filter("SWEX JavaScript", &["js"])
-        .set_file_name("AutoSWReview.js")
-        .blocking_save_file()
-    else {
+        .set_file_name("AutoSWReview.js");
+    if let Some(plugins) = app
+        .state::<App>()
+        .monitor
+        .lock()
+        .map_err(err)?
+        .as_ref()
+        .and_then(|dir| sync::plugin_dir(&dir.root))
+    {
+        dialog = dialog.set_directory(plugins);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
         return Ok(false);
     };
     let path = path.into_path().map_err(err)?;
     if path.file_name().and_then(|p| p.to_str()) != Some("AutoSWReview.js") {
         return Err("请使用默认文件名 AutoSWReview.js".into());
     }
-    fs::write(path, include_bytes!("../../swex/autosw-review.cjs")).map_err(err)?;
+    fs::write(path, sync::PLUGIN).map_err(err)?;
     Ok(true)
 }
 #[tauri::command]
@@ -247,10 +320,15 @@ fn main() {
             mark,
             export_csv,
             directory,
+            sync_health,
+            rescan,
             plan_review,
             identify_review,
+            record_screen,
+            advance_review,
             stop_review,
             save_review_plugin,
+            install_review_plugin,
             auto_start,
             auto_status,
             auto_control,

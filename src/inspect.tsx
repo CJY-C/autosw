@@ -13,6 +13,7 @@ type Status = {
   message: string;
   mode: string;
   reading: unknown;
+  review_quote?: { count: number; goal: number; cost: number } | null;
   stage: string;
 };
 type Identified = { row: Row; provisional: boolean };
@@ -23,9 +24,18 @@ type Props = {
   batch?: Batch;
   seen: Row[];
   record: (f: (s: Row[]) => Row[]) => void;
+  refresh: () => Promise<boolean>;
 };
 
-export function Inspect({ account, revision, c, batch, seen, record }: Props) {
+export function Inspect({
+  account,
+  revision,
+  c,
+  batch,
+  seen,
+  record,
+  refresh,
+}: Props) {
   const [running, setRunning] = useState(false);
   const [status, update] = useState<Status>();
   const [error, fail] = useState("");
@@ -103,7 +113,7 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
       revision,
       reading: JSON.parse(reading),
     })
-      .then((hit) => {
+      .then(async (hit) => {
         if (!alive) return;
         show(hit);
         const g = hit.row;
@@ -120,6 +130,15 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
             rows.some((s) => s.id === g.id) ? rows : [...rows, g],
           );
         }
+        if (hit.provisional && batch?.open && batch.goal === g.level) {
+          const changed = await invoke<boolean>("record_screen", {
+            account,
+            revision,
+            number: batch.number,
+            reading: JSON.parse(reading),
+          });
+          if (changed && alive) await refresh();
+        }
       })
       .catch((e) => {
         if (alive) tell(String(e));
@@ -127,7 +146,18 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
     return () => {
       alive = false;
     };
-  }, [reading, result, revision, account, batch, record]);
+  }, [reading, result, revision, account, batch?.number, record]);
+  const quote = running && !status?.paused ? status?.review_quote : null;
+  const remaining = batch?.entries.filter(
+    (e) => !e.sold && (!e.after || e.after.level < (batch.goal ?? 0)),
+  ).length;
+  const mismatch =
+    quote &&
+    batch?.open &&
+    (quote.count !== remaining || quote.goal !== batch.goal);
+  const estimated =
+    lookup?.provisional ||
+    batch?.entries.some((e) => e.screen && e.id === lookup?.row.id);
   return (
     <div className="inspection">
       <div className="toolbar">
@@ -136,18 +166,18 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
             variant="outline"
             onClick={() => void stop().catch((e) => fail(String(e)))}
           >
-            <Square /> 结束只读
+            <Square /> 停止读屏
           </Button>
         ) : (
           <Button variant="outline" onClick={start}>
-            <Eye /> 只读核对 · 试验
+            <Eye /> 读屏跟批
           </Button>
         )}
         <p className="mr-auto">
           {error ||
             note ||
             (status?.paused && running ? "当前暂停" : status?.message) ||
-            "5 秒内切到游戏前台 · 简中 3∶2 · F12 停止"}
+            "可直接读取游戏详情 · F12 停止"}
         </p>
         {batch && seen.length > 0 && (
           <Button variant="ghost" onClick={() => record(() => [])}>
@@ -155,27 +185,34 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
           </Button>
         )}
         <details>
-          <summary>核对方法</summary>
+          <summary>读屏说明</summary>
           <p>
             需安装 Windows 简体中文
-            OCR。开启后切回游戏，停在符文详情、强化窗口或批量结果。窗口移动、失焦或
-            30 分钟后会结束。不会发送输入或保存截图。
+            OCR。开启后切回游戏，在符文详情、强化窗口或批量结果逐格停留。切到助手自动暂停，回到游戏继续。窗口移动、F12
+            或 30 分钟后停止，不发送输入或保存截图。
           </p>
           <p>
             校准整批时，从结果第 1
-            格起按行依次打开，停到读数稳定，自上而下读完。只记录本批首次识别的各枚顺序。同属性重复或缺项时请手动核对。未同步的单档结果为临时估算，不写入库存。
+            格起按行依次打开。只记录两帧一致、匹配唯一的本批下一档属性。估算可接续下档，保存在本地复评记录，整仓数据以
+            SWEX 为准。
           </p>
         </details>
       </div>
+      {mismatch && batch && (
+        <p role="alert" className="caution">
+          游戏数量或档位不符，请先核对。助手还在等 {remaining} 枚升到 +
+          {batch.goal}。
+        </p>
+      )}
       {!!seen.length && (
-        <p>
+        <p className="wide-only">
           按首次识别排序　{seen.map((g) => g.id.split("-").at(-1)).join(" → ")}
         </p>
       )}
       {lookup && (
         <>
           <div className="toolbar mt-2">
-            <b>{lookup.provisional ? "临时估算 · 需等导出" : "匹配当前仓库"}</b>
+            <b>{estimated ? "屏读估算" : "匹配当前仓库"}</b>
             {badge(lookup.row.action)}
             <b>
               {title(lookup.row)} +{lookup.row.level}
@@ -184,7 +221,8 @@ export function Inspect({ account, revision, c, batch, seen, record }: Props) {
             {rollSummary(lookup.row, c)}
           </div>
           <p>
-            {desc(lookup.row, c)}　{lookup.row.reasons.join("、")}
+            <span className="wide-only">{desc(lookup.row, c)}　</span>
+            {lookup.row.reasons.join("、")}
           </p>
         </>
       )}

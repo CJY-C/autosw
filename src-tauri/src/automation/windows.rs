@@ -100,6 +100,25 @@ impl Drop for Game {
     }
 }
 impl Game {
+    pub fn is_foreground_game() -> bool {
+        is_game(unsafe { GetForegroundWindow() }).unwrap_or(false)
+    }
+    /// Inspect has no input path. Clicking the companion window pauses OCR
+    /// until the exact same game is foreground again. All input modes keep
+    /// the unconditional focus checks in guard()/read().
+    pub fn inspect_frame(&self) -> Result<Option<Frame>> {
+        if pid(self.hwnd) != self.pid || down(VK_F12) {
+            return Err("游戏窗口已关闭或收到急停".into());
+        }
+        if unsafe { GetForegroundWindow() } != self.hwnd {
+            return Ok(None);
+        }
+        let frame = self.read(true);
+        if unsafe { GetForegroundWindow() } != self.hwnd {
+            return Ok(None);
+        }
+        frame.map(Some)
+    }
     pub fn bind() -> Result<Self> {
         unsafe {
             let hwnd = GetForegroundWindow();

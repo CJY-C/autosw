@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   candidate,
+  carryOptions,
+  nextStage,
   changes,
   initialOrder,
   location,
@@ -56,6 +58,38 @@ const batch = () => ({
   ],
 });
 const spd = { ...initialOrder, key: "stat" };
+
+test("next stage carries kept runes in previous grid order and excludes sold, protected, flagged and sell suggestions", () => {
+  const b = batch();
+  b.goal = 3;
+  b.entries.forEach((e) => (e.after.level = 3));
+  b.entries[2].sold = true;
+  b.entries[1].issue = "属性变化";
+  b.entries[4].after.protected = ["已锁定"];
+  b.entries[3].after.action = "强化";
+  const cells = orderResults(b, spd);
+  assert.equal(nextStage(b), 6);
+  const opts = carryOptions(b, cells, new Map());
+  assert.deepEqual(opts.picks, [{ id: "符文-4", position: 1 }]);
+  const adjusted = carryOptions(
+    b,
+    cells,
+    new Map([
+      ["符文-4", false],
+      ["符文-9", true],
+      ["符文-11", true],
+    ]),
+  );
+  assert.deepEqual(adjusted.picks, [{ id: "符文-9", position: 5 }]);
+  b.entries[3].screen = true;
+  assert.equal(ready(b), false);
+  assert.equal(nextStage(b), 6);
+  assert.equal(nextStage({ ...b, open: true }), null);
+  assert.equal(nextStage({ ...b, unexpected: true }), null);
+  b.entries[5].after = null;
+  assert.equal(nextStage(b), null);
+  assert.equal(nextStage(batch()), null);
+});
 
 test("warehouse retains ineligible and marked cells, numeric IDs and ties across a page", () => {
   const rows = Array.from({ length: 44 }, (_, i) => row(i + 1, i > 3 ? 20 : 8));

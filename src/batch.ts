@@ -168,10 +168,52 @@ export function ready(batch: Batch) {
     batch.entries.length <= 30 &&
     batch.entries.every(
       (e) =>
+        !e.screen &&
         received(e, batch.goal) &&
         (!batch.goal || e.after?.level === batch.goal),
     )
   );
+}
+/** The previous result grid can have gaps from sold/skipped runes. Continue
+ * in grid order and retain those cell numbers, independent of warehouse sort. */
+export function nextStage(b: Batch) {
+  const level = b.goal ?? b.entries.find((e) => e.after)?.after?.level;
+  if (
+    b.open ||
+    b.unexpected ||
+    !level ||
+    ![3, 6, 9].includes(level) ||
+    !b.entries.length ||
+    b.entries.length > 30 ||
+    b.entries.some((e) => !e.sold && e.after?.level !== level)
+  )
+    return null;
+  return level + 3;
+}
+
+export function carryOptions(
+  b: Batch,
+  cells: ReturnType<typeof orderResults>,
+  overrides: Map<string, boolean>,
+) {
+  const goal = nextStage(b);
+  const options = cells.flatMap(({ entry: e, position }) => {
+    const g = e.after;
+    if (!goal || !g || e.sold || e.issue || !trackable(g, goal, new Set()))
+      return [];
+    return [
+      {
+        id: e.id,
+        position,
+        picked:
+          overrides.get(e.id) ?? (g.action === "强化" || g.action === "保留"),
+      },
+    ];
+  });
+  const picks = options
+    .filter((o) => o.picked)
+    .map(({ id, position }) => ({ id, position }));
+  return { goal, options, picks };
 }
 export function changes(e: ResultEntry, c: Config) {
   if (!e.before || !e.after) return "";

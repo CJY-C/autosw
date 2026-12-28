@@ -57,6 +57,284 @@ fn plan(db: &Store, n: usize) {
     .unwrap();
 }
 
+fn carry(db: &Store, number: u64, selected: &[(u64, usize)]) -> autosw::Result<()> {
+    let rev = db.report(ACCOUNT, None)?.review.revision;
+    db.advance_review(
+        ACCOUNT,
+        rev,
+        number,
+        &selected
+            .iter()
+            .map(|(id, position)| Pick {
+                id: format!("符文-{id}"),
+                position: *position,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn keep_and_advance_excludes_sold_and_blocked_but_retains_previous_result_positions() {
+    let db = store(9);
+    plan(&db, 5);
+    assert!(carry(&db, 1, &[(1, 1)]).is_err());
+    for id in 1..=5 {
+        send(&db, event(rune(id, 3, 12, 5, 4)));
+    }
+    send(
+        &db,
+        json!({"wizard_id":ACCOUNT,"action":"sell_rune","rune_id_list":[2,4]}),
+    );
+    db.put("marks:1001", r#"["符文-3"]"#).unwrap();
+    for invalid in [
+        &[(2, 1), (1, 2)],
+        &[(3, 1), (1, 2)],
+        &[(5, 1), (1, 1)],
+        &[(5, 1), (5, 4)],
+        &[(5, 1), (1, 6)],
+    ] {
+        assert!(carry(&db, 1, invalid).is_err());
+    }
+    carry(&db, 1, &[(5, 1), (1, 5)]).unwrap();
+    assert!(carry(&db, 1, &[(5, 1)]).is_err());
+    let r = db.report(ACCOUNT, None).unwrap();
+    let b = &r.review.sessions[0];
+    assert!(b.open);
+    assert_eq!((b.previous, b.goal), (Some(1), Some(6)));
+    assert_eq!(b.entries[0].id, "符文-5");
+    assert_eq!(b.entries[1].position, Some(5));
+    assert_eq!(b.entries[1].before.as_ref().unwrap().gear.level, 3);
+    for level in [6, 9, 12] {
+        for id in [1, 5] {
+            assert!(send(&db, event(rune(id, level, 6 + level * 2, 5, 4))));
+        }
+        let r = db.report(ACCOUNT, None).unwrap();
+        let b = &r.review.sessions[0];
+        assert_eq!(b.goal, Some(level));
+        assert!(!b.open && !b.unexpected);
+        assert_eq!(
+            b.entries[0].id,
+            if level == 6 { "符文-5" } else { "符文-1" }
+        );
+        assert_eq!(
+            b.entries[0]
+                .after
+                .as_ref()
+                .unwrap()
+                .decision
+                .rolls
+                .as_ref()
+                .unwrap()
+                .chain,
+            [level as u8 / 3; 2]
+        );
+        assert_eq!(carry(&db, b.number, &[(1, 1), (5, 2)]).is_ok(), level < 12);
+    }
+}
+
+fn screen(level: i64) -> autosw::automation::vision::Reading {
+    autosw::automation::vision::Reading {
+        title: "暴走符文(6)".into(),
+        level,
+        main: (4, 11 + 3 * level),
+        lines: vec![(2, 5), (6, 6), (8, 6 + 2 * level), (9, 4), (11, 4)],
+    }
+}
+#[test]
+fn read_only_chain_survives_late_swex_and_never_changes_inventory() {
+    let db = store(1);
+    plan(&db, 1);
+    let mut wrong = screen(3);
+    wrong.main.1 = 200;
+    let revision = db.report(ACCOUNT, None).unwrap().review.revision;
+    assert!(db.record_screen(ACCOUNT, revision, 1, &wrong).is_err());
+    for n in 1..=4u64 {
+        let level = n as i64 * 3;
+        let rev = db.report(ACCOUNT, None).unwrap().review.revision;
+        assert!(db.record_screen(ACCOUNT, rev, n, &screen(level)).unwrap());
+        assert!(db.record_screen(ACCOUNT, rev, n, &screen(level)).is_err());
+        let r = db.report(ACCOUNT, None).unwrap();
+        let b = &r.review.sessions[0];
+        assert!(!b.open && b.entries[0].screen);
+        assert_eq!(r.items[0].gear.level, 0);
+        assert_eq!(r.review.live, 0);
+        let rolls = b.entries[0]
+            .after
+            .as_ref()
+            .unwrap()
+            .decision
+            .rolls
+            .as_ref()
+            .unwrap();
+        assert_eq!(rolls.maxed, [n as u8; 2]);
+        assert_eq!(rolls.chain, [n as u8; 2]);
+        if n < 4 {
+            carry(&db, n, &[(1, 1)]).unwrap()
+        }
+    }
+    assert!(send(&db, event(rune(1, 1, 6, 5, 4))));
+    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 4);
+    for n in 1..=4 {
+        assert!(send(&db, event(rune(1, n * 3, 6 + 6 * n, 5, 4))));
+        let r = db.report(ACCOUNT, None).unwrap();
+        assert_eq!(r.items[0].gear.level, n * 3);
+        assert_eq!(r.review.sessions.len(), 4);
+        assert!(!r.review.sessions[4 - n as usize].entries[0].screen);
+    }
+}
+
+#[test]
+fn newer_unchanged_profile_stops_a_false_screen_estimate() {
+    let db = store(1);
+    plan(&db, 1);
+    let revision = db.report(ACCOUNT, None).unwrap().review.revision;
+    db.record_screen(ACCOUNT, revision, 1, &screen(3)).unwrap();
+    assert!(db.save(profile(vec![rune(1, 0, 6, 5, 4)])).unwrap().1);
+    let r = db.report(ACCOUNT, None).unwrap();
+    assert!(r.review.sessions[0].unexpected);
+    assert!(r.review.sessions[0].entries[0].issue.is_some());
+    assert!(carry(&db, 1, &[(1, 1)]).is_err());
+    assert_eq!(r.items[0].gear.level, 0);
+}
+#[test]
+fn late_different_screen_result_flags_next_stage_without_adding_a_duplicate() {
+    let db = store(1);
+    plan(&db, 1);
+    let rev = db.report(ACCOUNT, None).unwrap().review.revision;
+    db.record_screen(ACCOUNT, rev, 1, &screen(3)).unwrap();
+    carry(&db, 1, &[(1, 1)]).unwrap();
+    send(&db, event(rune(1, 3, 11, 5, 4)));
+    let r = db.report(ACCOUNT, None).unwrap();
+    assert_eq!(r.review.sessions.len(), 2);
+    assert!(r.review.sessions[0].unexpected);
+    assert!(r.review.sessions[1].unexpected);
+    assert!(!r.review.sessions[1].entries[0].screen);
+    assert_eq!(
+        r.review.sessions[0].entries[0]
+            .before
+            .as_ref()
+            .unwrap()
+            .gear
+            .subs[0]
+            .base,
+        11.
+    );
+}
+
+#[test]
+fn review_reads_batch_quote_without_exposing_a_click_target() {
+    use autosw::automation::vision::{Frame, Page, Word, H, W};
+    let mut frame = Frame {
+        rgb: vec![0; W * H * 3],
+        words: [
+            (775, 218, "强化属性"),
+            (730, 314, "已选符文数量："),
+            (868, 314, "3个"),
+            (775, 450, "+6"),
+            (673, 711, "强化费用"),
+            (872, 711, "2,100,000"),
+            (915, 827, "取消"),
+        ]
+        .into_iter()
+        .map(|(x, y, text)| Word {
+            x,
+            y,
+            text: text.into(),
+        })
+        .collect(),
+    };
+    assert_eq!(frame.page(), Page::Unknown);
+    assert!(frame.quote().is_none());
+    let q = frame.review_quote().unwrap();
+    assert_eq!((q.count, q.goal, q.cost), (3, 6, 2100000));
+    frame.words[5].text = "2,100,00".into();
+    assert!(frame.review_quote().is_none());
+}
+
+#[test]
+fn swex_plugin_to_real_watcher_to_store_across_four_stages() {
+    use autosw::{
+        sync::{health, install_plugin, Activity, Kind, Outcome},
+        watcher::watch,
+    };
+    use std::{fs, process::Command, sync::mpsc, time::Duration};
+    let root = std::env::temp_dir().join(format!(
+        "AutoSW 插件 {} {}",
+        std::process::id(),
+        millis(SystemTime::now())
+    ));
+    let plugins = root.join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    let mut activity = Activity::default();
+    assert_eq!(health(&root, &activity, ACCOUNT).plugin, "missing");
+    install_plugin(&root).unwrap();
+    assert!(install_plugin(&root).is_err());
+    assert_eq!(health(&root, &activity, ACCOUNT).plugin, "current");
+    let (tx, rx) = mpsc::channel();
+    let observer = watch(&root, move |file| {
+        let _ = tx.send(file);
+    })
+    .unwrap();
+    let db = store(1);
+    plan(&db, 1);
+    // Run the actual JS file, using SWEX's public plugin contract. Only
+    // the game data is synthetic. Both file creation and watching are real.
+    let fire = |command: &str, response: Value| {
+        let result=Command::new("node").arg("-e").arg(r#"
+            const root = process.argv[1];
+            const plugin = require(require('node:path').join(root,'plugins','AutoSWReview.js'));
+            const proxy = new (require('node:events').EventEmitter)();
+            proxy.log = x => { if (x.type==='error') throw Error(x.message); };
+            plugin.init(proxy, {Config:{Plugins:{AutoSWReview:{enabled:true}}, App:{filesPath:root}}});
+            proxy.emit("apiCommand", {wizard_id:1001,rune_id_list:[1],command:process.argv[2]}, JSON.parse(process.argv[3]));
+        "#).arg(&root).arg(command).arg(response.to_string()).output().expect("Node.js required for SWEX plugin integration");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap()
+    };
+    for n in 1..=4 {
+        let file = fire(
+            "UpgradeRuneList_v2",
+            json!({"rune_info_list":[{"rune":rune(1,n*3,6+6*n,5,4)}]}),
+        );
+        let (info, result) = db.observe(&file);
+        assert!(result.unwrap());
+        assert_eq!(info.kind, Kind::Batch);
+        assert_eq!(info.outcome, Outcome::Updated);
+        activity.record(info);
+        let status = health(&root, &activity, ACCOUNT);
+        assert_eq!(status.pulse.unwrap().count, 1);
+        assert!(status.live_dir);
+        assert!(!status.upgrade.unwrap().different);
+        assert!(health(&root, &activity, "other").upgrade.unwrap().different);
+        assert_eq!(health(&root.join("live"), &activity, ACCOUNT).root, "child");
+        let (cached, replayed) = db.observe(&file);
+        assert!(!replayed.unwrap());
+        assert_eq!(cached.outcome, Outcome::Updated);
+        let r = db.report(ACCOUNT, None).unwrap();
+        let b = &r.review.sessions[0];
+        assert_eq!(b.goal, Some(n * 3));
+        assert!(!b.open && !b.unexpected);
+        assert_eq!(b.entries[0].after.as_ref().unwrap().gear.level, n * 3);
+        if n < 4 {
+            carry(&db, n as u64, &[(1, 1)]).unwrap();
+        }
+    }
+    let file = fire("PowerUpRunes", json!({"rune_info_list":[]}));
+    let (info, warning) = db.observe(&file);
+    assert!(warning.is_err());
+    assert_eq!((info.kind, info.outcome), (Kind::Partial, Outcome::Error));
+    observer.rescan().unwrap();
+    let p = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert!(!db.observe(&p).1.unwrap());
+    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 4);
+    drop(observer);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn max_history_and_bounds_never_count_innate_or_grind() {
     let mut g = gear(rune(1, 12, 30, 5, 4));

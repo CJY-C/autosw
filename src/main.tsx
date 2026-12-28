@@ -256,7 +256,7 @@ function App() {
         updating = true;
         const ok = await refresh();
         updating = false;
-        if (alive && ok) tell("监控目录已更新");
+        if (alive && ok) tell("已读取新的 SWEX 仓库数据");
         if (dirty) schedule();
       }, 160);
     }
@@ -335,9 +335,9 @@ function App() {
         })}
         <button className="mt-auto" onClick={() => manage(!folders)}>
           <FolderSync />
-          {state?.[2] ? "正在监控" : state?.[1] ? "目录不可用" : "未开启监控"}
+          {state?.[2] ? "目录监听中" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.4.0</footer>
+        <footer>本地存储　·　v0.5.0</footer>
       </aside>
       <main>
         <div className="containerMain">
@@ -348,7 +348,9 @@ function App() {
             </div>
             {buttons}
           </header>
-          {(error || notice) && (
+          {(error ||
+            (notice &&
+              (page !== 8 || notice !== "已读取新的 SWEX 仓库数据"))) && (
             <div className={"alert " + (error ? "error" : "")}>
               <span>{error || notice}</span>
               {!error && page !== 8 && batch && (
@@ -417,6 +419,7 @@ function App() {
               r={report}
               monitoring={state[2]}
               folder={state[1]}
+              chooseFolder={() => folder()}
               refresh={() => refresh()}
               rules={() => go(5)}
             />

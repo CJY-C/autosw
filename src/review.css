@@ -37,14 +37,69 @@ aside select {
   box-shadow: 0 1px 4px #122c2914;
   color: #124538;
 }
-.watch-state {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 13px;
-  color: #91591b;
+.sync-panel {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: #e9efec;
+  border-radius: 9px;
 }
-.watch-state.on,
+.sync-label {
+  flex: 1 1 240px;
+  text-align: left;
+  color: #365549;
+  font-size: 13px;
+}
+.sync-label u {
+  margin-left: 5px;
+  white-space: nowrap;
+}
+.sync-info {
+  padding: 7px 0;
+  overflow-wrap: anywhere;
+}
+.sync-info p {
+  color: #405d52;
+  margin: 4px 0;
+}
+.stage-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: #eff3f0;
+  color: #60766c;
+  border-radius: 7px;
+  overflow: hidden;
+  margin-top: 9px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.stage-strip .now {
+  background: #17624e;
+  color: white;
+  border-radius: 7px;
+}
+.stage-next {
+  padding: 8px 12px;
+  background: #e8f5ec;
+  border: 1px solid #bfddcb;
+  border-radius: 10px;
+  margin: 8px 0 10px;
+}
+.stage-next p {
+  margin-top: 4px;
+  color: #3f5e54;
+}
+.result-cell.inactive {
+  opacity: 0.52;
+  background: #eff2f0;
+}
+.result-cell.next-pick {
+  border-color: #75ad94;
+}
+.carry-choice {
+  font-weight: 600;
+}
+.next-pick .carry-choice,
 .review-change {
   color: #1d7056;
 }
@@ -252,16 +307,6 @@ aside select {
 .change-table td:last-child {
   width: 23%;
 }
-.review-setup details {
-  border: 0;
-  padding: 0;
-}
-.review-setup summary {
-  font-weight: 600;
-}
-.review-setup p {
-  margin-top: 7px;
-}
 @media (max-width: 1170px) {
   .rune-cell {
     padding: 5px 4px;
@@ -310,17 +355,17 @@ aside select {
 }
 .compact-review aside,
 .compact-review header,
-.compact-review .review-setup {
+.compact-review .wide-only {
   display: none;
 }
 .compact-review main {
   margin: 0;
 }
 .compact-review .containerMain {
-  padding: 10px;
+  padding: 6px;
 }
 .compact-review .review-navigation {
-  margin-bottom: 9px;
+  margin-bottom: 5px;
 }
 .compact-review .review-navigation select {
   max-width: 138px;
@@ -329,11 +374,56 @@ aside select {
   margin-left: auto;
 }
 .compact-review .inspection {
-  margin-bottom: 9px;
+  margin-bottom: 5px;
 }
-.compact-review .watch-state {
-  opacity: 1;
+.compact-review .sync-panel {
+  margin-bottom: 5px;
+  padding: 3px 8px;
+}
+.compact-review .sync-label,
+.compact-review .review p {
+  font-size: 12px;
+}
+.compact-review .stage-next {
+  margin: 4px 0;
+  padding: 3px 8px;
+}
+.compact-review .stage-next p {
   font-size: 11px;
+  margin: 0;
+}
+.compact-review .stage-strip {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.compact-review .rune-board {
+  gap: 2px;
+}
+.compact-review .rune-cell {
+  padding: 4px 2px;
+  font-size: 11px;
+  overflow: hidden;
+}
+.compact-review .rune-cell span {
+  font-size: 10px;
+  flex-wrap: wrap;
+}
+.compact-review .rune-cell small {
+  font-size: 10px;
+}
+.compact-review .switch-review {
+  padding: 2px;
+}
+.compact-review .review-tools {
+  padding: 6px 0;
+}
+@media (max-width: 515px) {
+  .compact-review .compact-title {
+    display: none;
+  }
+  .compact-review .review-navigation select {
+    max-width: 100px;
+  }
 }
 .compact-review .inspection .toolbar,
 .compact-review .toolbar {
@@ -343,17 +433,20 @@ aside select {
   font-size: 12px;
 }
 .compact-review .review section {
-  padding: 10px;
+  padding: 7px;
   margin-bottom: 0;
 }
 .compact-review .batch-counts {
   gap: 3px;
-  margin: 8px 0;
+  margin: 5px 0;
 }
 .compact-review .batch-counts > div {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  gap: 2px;
   text-align: center;
-  padding: 5px;
+  padding: 4px 1px;
 }
 .compact-review .batch-counts strong {
   font-size: 16px;
@@ -362,7 +455,8 @@ aside select {
   font-size: 11px;
 }
 .compact-review .result-cell {
-  padding: 5px;
+  padding: 4px;
+  line-height: 1.27;
   font-size: 12px;
 }
 .compact-review .result-cell small {
@@ -373,7 +467,18 @@ aside select {
   font-size: 11px;
 }
 .compact-review .result-board {
-  gap: 5px;
+  margin-top: 7px;
+  gap: 4px;
+}
+.compact-review .result-board:has(.result-cell:nth-child(21)) .result-cell {
+  padding: 2px 3px;
+  line-height: 1.12;
+}
+.compact-review
+  .result-board:has(.result-cell:nth-child(21))
+  .result-cell
+  span {
+  margin-bottom: 0;
 }
 .compact-review .review-focus {
   grid-template-columns: 1fr;
@@ -398,7 +503,7 @@ aside select {
   font-size: 12px;
 }
 .compact-review .review :is(.toolbar, .inspection) button {
-  height: 32px;
+  height: 29px;
   padding: 0 7px;
   font-size: 12px;
 }
@@ -433,4 +538,23 @@ aside select {
 .compact-review .result-cell > b {
   font-size: 11px;
   white-space: nowrap;
+}
+
+.compact-review .sale-guide {
+  padding: 4px 6px;
+  font-size: 12px;
+  gap: 5px;
+  margin-top: 4px;
+}
+.compact-review .result-sort select {
+  max-width: 100px;
+}
+.compact-review .result-sort label {
+  font-size: 12px;
+}
+.compact-review .result-sort svg {
+  width: 14px;
+}
+.compact-review .review .toolbar .sync-label {
+  height: auto;
 }

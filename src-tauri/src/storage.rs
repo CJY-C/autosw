@@ -2,6 +2,7 @@ use crate::{
     gear::{parse, Gear, Profile},
     review::{self, Review},
     score::{Config, Decision},
+    sync::{Kind, Receipt},
     Result,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -105,6 +106,13 @@ impl Store {
             .map_err(err)
     }
     pub fn import(&self, path: &Path) -> Result<(String, bool)> {
+        self.import_record(path, &mut Receipt::new(path))
+    }
+    pub(crate) fn import_record(
+        &self,
+        path: &Path,
+        receipt: &mut Receipt,
+    ) -> Result<(String, bool)> {
         if !path
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("json"))
@@ -132,6 +140,20 @@ impl Store {
             let value: serde_json::Value =
                 serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes))
                     .map_err(|_| "无法读取事件文件")?;
+            if let Some(action) = value.get("action").and_then(serde_json::Value::as_str) {
+                receipt.kind = match action {
+                    "upgrade_rune" => Kind::Single,
+                    "upgrade_runes" => Kind::Batch,
+                    "review_required" => Kind::Partial,
+                    _ => Kind::Other,
+                };
+                if let Some(id) = value["wizard_id"]
+                    .as_u64()
+                    .or_else(|| value["wizard_id"].as_str()?.parse().ok())
+                {
+                    receipt.account = id.to_string();
+                }
+            }
             if review::is_event(&value) {
                 return self.import_event(&value, modified);
             }
@@ -139,6 +161,7 @@ impl Store {
                 return Ok((String::new(), false));
             }
         }
+        receipt.kind = Kind::Profile;
         self.save_at(parse(&bytes)?, modified)
     }
     pub fn save(&self, p: Profile) -> Result<(String, bool)> {
@@ -152,6 +175,11 @@ impl Store {
             return Ok((p.account, false));
         }
         if old.as_ref() == Some(&data) && book.last_live == 0 {
+            if book.check_screen_profile(&p, modified) {
+                book.baseline = modified;
+                self.save_book(&p.account, &mut book)?;
+                return Ok((p.account, true));
+            }
             // A fresh export with identical content is still a watermark for
             // older, previously unobserved SWEX events.
             if modified > book.baseline {

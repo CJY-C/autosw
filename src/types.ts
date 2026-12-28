@@ -68,15 +68,18 @@ export type ResultEntry = {
   after: Row | null;
   sold: boolean;
   issue: string | null;
+  screen: boolean;
 };
 export type Batch = {
   number: number;
   time: number;
+  started_ms: number;
   source: string;
   goal: number | null;
   open: boolean;
   unexpected: boolean;
   entries: ResultEntry[];
+  previous: number | null;
 };
 export type Config = {
   cutoffs: Cutoff[];

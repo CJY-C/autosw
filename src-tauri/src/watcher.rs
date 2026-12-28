@@ -10,7 +10,14 @@ use std::{
 };
 
 pub struct Monitor {
-    _stop: mpsc::Sender<()>,
+    rescan: mpsc::Sender<()>,
+}
+impl Monitor {
+    pub fn rescan(&self) -> Result<()> {
+        self.rescan
+            .send(())
+            .map_err(|_| "目录监听已停止，请重新选择目录".into())
+    }
 }
 type Stamp = (SystemTime, u64);
 fn stamp(p: &Path) -> Option<Stamp> {
@@ -43,7 +50,7 @@ pub fn watch(
         return Err("监控目录不存在".into());
     }
     let (tx, rx) = mpsc::channel();
-    let (stop, done) = mpsc::channel();
+    let (rescan, commands) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         let _ = tx.send(event);
     })
@@ -55,15 +62,43 @@ pub fn watch(
     // unrelated folder (in particular plugins/ or backups/) is never read.
     let live = root.join("live");
     let mut paths = files(root)?;
+    let root = root.to_path_buf();
     paths.retain(|p| p != &live);
     let mut attached = live.symlink_metadata().is_ok_and(|s| s.is_dir());
     paths.extend(add_live(&mut watcher, &live)?);
     thread::spawn(move || {
         let mut pending = HashMap::<PathBuf, (Stamp, Instant)>::new();
+        let mut processed = HashMap::new();
+        let mut checked = Instant::now();
+        let mut again = false;
         let mut batch = paths;
         loop {
-            if done.try_recv() != Err(mpsc::TryRecvError::Empty) {
-                break;
+            let requested = match commands.try_recv() {
+                Ok(()) => true,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => again,
+            };
+            again = false;
+            // Windows can coalesce notifications and miss the first file in a
+            // freshly created live directory. Reconcile metadata, not JSON.
+            if requested || checked.elapsed() >= Duration::from_secs(15) {
+                checked = Instant::now();
+                if requested {
+                    processed.clear();
+                }
+                processed.retain(|p: &PathBuf, _| p.is_file());
+                match files(&root) {
+                    Ok(paths) => batch.extend(paths),
+                    Err(e) => consume(Err(e)),
+                }
+                if live.symlink_metadata().is_ok_and(|s| s.is_dir()) {
+                    match files(&live) {
+                        Ok(paths) => batch.extend(paths),
+                        Err(e) => consume(Err(e)),
+                    }
+                } else {
+                    attached = false;
+                }
             }
             for p in batch.drain(..) {
                 if p == live {
@@ -85,9 +120,13 @@ pub fn watch(
                         Err(e) => consume(Err(e)),
                     }
                 } else if let Some(s) = stamp(&p) {
-                    if pending.get(&p).is_none_or(|(old, _)| *old != s) {
+                    if processed.get(&p) != Some(&s)
+                        && pending.get(&p).is_none_or(|(old, _)| *old != s)
+                    {
                         pending.insert(p, (s, Instant::now()));
                     }
+                } else {
+                    processed.remove(&p);
                 }
             }
             let mut ready = vec![];
@@ -102,17 +141,20 @@ pub fn watch(
                         true
                     }
                     Some(_) => {
-                        ready.push((s.0, p.parent() == Some(live.as_path()), p.clone()));
+                        ready.push((s.0, p.parent() == Some(live.as_path()), p.clone(), *s));
                         false
                     }
                     None => false,
                 }
             });
             ready.sort();
-            for (_, _, p) in ready {
-                if done.try_recv() != Err(mpsc::TryRecvError::Empty) {
-                    return;
+            for (_, _, p, s) in ready {
+                match commands.try_recv() {
+                    Ok(()) => again = true,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                    Err(mpsc::TryRecvError::Empty) => (),
                 }
+                processed.insert(p.clone(), s);
                 consume(Ok(p))
             }
             match rx.recv_timeout(Duration::from_millis(150)) {
@@ -135,5 +177,5 @@ pub fn watch(
             }
         }
     });
-    Ok(Monitor { _stop: stop })
+    Ok(Monitor { rescan })
 }

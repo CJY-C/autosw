@@ -132,6 +132,7 @@ impl Store {
                                         after: Some(g.clone()),
                                         sold: false,
                                         issue,
+                                        screen: false,
                                     }
                                 });
                                 cell.position = None;
@@ -155,6 +156,7 @@ impl Store {
                             position: None,
                             sold: false,
                             issue,
+                            screen: false,
                         });
                     }
                     b.overlay.insert(id, Some(g));

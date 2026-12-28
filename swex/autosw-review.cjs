@@ -1,6 +1,6 @@
 // Standalone SWEX external plugin. Install as plugins/AutoSWReview.js.
-// Only local rune results and the ordered list of IDs are exported. Never
-// serialize a whole event or persist login data. This module sends no input.
+// Export only rune results, their ordered IDs and a local health signal.
+// Never serialize a whole event or persist login data. No network or input.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -37,11 +37,19 @@ function stat(x, n) {
   return x.slice(0, n);
 }
 function collect(payload, found, wizard, depth = 0) {
-  if (!payload || depth > 5 || found.size > 30 || typeof payload !== "object")
+  if (
+    !payload ||
+    found.invalid ||
+    found.size > 30 ||
+    typeof payload !== "object"
+  )
     return;
+  if (depth > 8 || ++found.visits > 2000) {
+    found.invalid = true;
+    return;
+  }
   if (Array.isArray(payload)) {
-    for (const item of payload.slice(0, 31))
-      collect(item, found, wizard, depth + 1);
+    for (const item of payload) collect(item, found, wizard, depth + 1);
     return;
   }
   if (
@@ -81,14 +89,10 @@ function collect(payload, found, wizard, depth = 0) {
     }
     return;
   }
-  // Allow common SWEX single, list, nested-info and ID-keyed representations.
-  for (const key of Object.keys(payload)) {
-    if (
-      /^(?:runes?|.*_rune(?:s|_info|_list)?|rune_(?:info|list|info_list|upgrade_list|upgrade_result_list|result_list|data|data_list)|results?|result_list|info|changed_item_list|\d+)$/i.test(
-        key,
-      )
-    )
-      collect(payload[key], found, wizard, depth + 1);
+  // SWEX versions can wrap the same rune in different result containers.
+  // Only visit response objects of a rune power-up. Never export wrappers.
+  for (const value of Object.values(payload)) {
+    collect(value, found, wizard, depth + 1);
   }
 }
 function event(req, resp) {
@@ -99,17 +103,20 @@ function event(req, resp) {
     (resp.ret_code != null && Number(resp.ret_code) !== 0)
   )
     return;
-  const command = String(req.command || "")
+  const command = String(req.command || resp.command || "")
     .replace(/_/g, "")
     .toLowerCase();
   const ids =
     req.rune_id_list ??
     req.rune_ids ??
     req.rune_list ??
+    req.rune_info_list ??
+    req.rune_upgrade_list ??
+    req.upgrade_rune_list ??
     (req.rune_id ? [req.rune_id] : []);
   const order = Array.isArray(ids)
     ? ids
-        .map((x) => x?.rune_id ?? x)
+        .map((x) => x?.rune_id ?? x?.rune?.rune_id ?? x)
         .filter(positive)
         .map(String)
     : [];
@@ -127,11 +134,12 @@ function event(req, resp) {
     return { wizard_id, action: "sell_rune", rune_id_list: order };
   }
   if (
-    !command.includes("rune") ||
-    !/(upgrade|powerup|enhance|levelup)/.test(command)
+    (!command.includes("rune") && !order.length) ||
+    !/(upgrade|powerup|enhance|levelup|reinforce)/.test(command)
   )
     return;
   const runes = new Map();
+  runes.visits = 0;
   collect(resp, runes, wizard_id);
   if (
     broken ||
@@ -151,6 +159,60 @@ function event(req, resp) {
   if (order.length) result.rune_id_list = order;
   return result;
 }
+
+// Keep this out of live/*.json so native LiveSync consumers do not mistake
+// a connectivity check for a game result. No event payloads or player IDs.
+function health(proxy, config) {
+  let root;
+  let lastWrite = 0;
+  let signal;
+  let warned = false;
+  function update(activity = false, outcome, count = 0) {
+    if (!config.Config.Plugins.AutoSWReview?.enabled) {
+      root = undefined;
+      return false;
+    }
+    const now = Date.now();
+    if (!root || root !== config.Config.App.filesPath) {
+      root = config.Config.App.filesPath;
+      signal = {
+        version: 1,
+        activity: 0,
+        upgrade: 0,
+        outcome: "ready",
+        count: 0,
+      };
+      lastWrite = 0;
+    }
+    const first = activity && !signal.activity;
+    if (activity) signal.activity = now;
+    if (outcome) Object.assign(signal, { upgrade: now, outcome, count });
+    if (!first && !outcome && lastWrite && now - lastWrite < 10000) return true;
+    lastWrite = now;
+    try {
+      const target = path.join(root, ".autosw-review.status");
+      const temp = target + "." + process.pid + ".tmp";
+      fs.writeFileSync(temp, JSON.stringify({ ...signal, time: now }));
+      fs.renameSync(temp, target);
+      warned = false;
+    } catch {
+      if (!warned)
+        proxy.log({
+          type: "error",
+          source: "plugin",
+          name: "AutoSWReview",
+          message: "无法写入本地插件自检状态，请检查 SWEX 输出目录。",
+        });
+      warned = true;
+    }
+    return true;
+  }
+  update();
+  const timer = setInterval(update, 2500);
+  timer.unref?.();
+  return update;
+}
+
 module.exports = {
   pluginName: "AutoSWReview",
   pluginDescription:
@@ -158,8 +220,9 @@ module.exports = {
   defaultConfig: { enabled: false },
   defaultConfigDetails: {},
   init(proxy, config) {
+    const update = health(proxy, config);
     proxy.on("apiCommand", (req, resp) => {
-      if (!config.Config.Plugins.AutoSWReview?.enabled) return;
+      if (!update(true)) return;
       try {
         const data = event(req, resp);
         if (!data) return;
@@ -182,14 +245,24 @@ module.exports = {
           flag: "wx",
         });
         if (data.action === "review_required") {
+          update(true, "partial");
           proxy.log({
             type: "info",
             source: "plugin",
             name: "AutoSWReview",
-            message: "未收到完整的强化属性，请重新导出完整档案。",
+            message: "强化结果不完整，已通知 AutoSW，未更新仓库。",
+          });
+        } else if (data.action === "upgrade_runes") {
+          update(true, "sent", data.runes.length);
+          proxy.log({
+            type: "success",
+            source: "plugin",
+            name: "AutoSWReview",
+            message: "已导出 " + data.runes.length + " 枚符文强化结果。",
           });
         }
       } catch {
+        update(true, "failed");
         proxy.log({
           type: "error",
           source: "plugin",

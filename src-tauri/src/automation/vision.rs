@@ -282,6 +282,9 @@ impl Frame {
             Page::Detail => false,
             _ => return None,
         };
+        self.read_attributes(modal)
+    }
+    fn read_attributes(&self, modal: bool) -> Option<Reading> {
         let name = if modal {
             self.region(270, 383, 866, 451)
         } else {
@@ -542,10 +545,67 @@ impl Frame {
 
 // Isolated from the pages used for input. A result popup can be inspected
 // without ever turning its controls into click targets.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReviewQuote {
+    pub count: u64,
+    pub goal: i64,
+    pub cost: u64,
+}
 impl Frame {
+    pub fn review_quote(&self) -> Option<ReviewQuote> {
+        if !self.region(564, 175, 992, 255).contains("强化")
+            || !self.region(570, 672, 754, 748).contains("强化费用")
+            || self.region(804, 777, 1033, 870) != "取消"
+        {
+            return None;
+        }
+        let selected = self.region(550, 290, 1002, 336);
+        let digits = selected
+            .strip_prefix("已选符文数量")?
+            .trim_start_matches([':', '：'])
+            .strip_suffix('个')?;
+        let count = amount(digits)?;
+        let goal = amount(self.region(701, 408, 851, 485).strip_prefix('+')?)? as i64;
+        let cost = amount(&self.region(780, 673, 985, 752))?;
+        (count <= 30 && (1..=15).contains(&goal)).then_some(ReviewQuote { count, goal, cost })
+    }
+    pub fn review_status(&self) -> String {
+        if let Some(q) = self.review_quote() {
+            return format!(
+                "游戏已选 {} 枚 → +{} · 费用 {} 蓝水",
+                q.count, q.goal, q.cost
+            );
+        }
+        if self.region(564, 175, 992, 255).contains("强化属性") {
+            return "批量确认中，未读全数量、目标档位或费用".into();
+        }
+        if self.region(485, 24, 1060, 117).contains("强化") {
+            return "批量强化中，等结果显示后点开符文查看属性".into();
+        }
+        if self.page() == Page::Grid {
+            return "符文管理中，点开详情可核对属性".into();
+        }
+        "正在等符文详情或批量结果".into()
+    }
+    /// The upgrade and sell buttons in a selected batch are dimmed. Never
+    /// classify them as interactive buttons for the input controller.
+    pub fn review_detail(&self) -> Option<Reading> {
+        self.reading().or_else(|| {
+            if !self.region(981, 5, 1440, 75).contains("符文(")
+                || self.region(1345, 267, 1548, 337) != "强化"
+                || self.region(1345, 341, 1548, 416) != "出售"
+                || self.region(564, 175, 992, 255).contains("强化属性")
+            {
+                return None;
+            }
+            self.read_attributes(false)
+        })
+    }
     pub fn batch_reading(&self) -> Option<Reading> {
         if !self.region(485, 24, 1060, 117).contains("强化")
-            || !self.region(1020, 846, 1470, 990).contains("取消")
+            || !["取消", "关闭", "确认", "确定", "完成"]
+                .iter()
+                .any(|s| self.region(1020, 846, 1470, 990).contains(s))
         {
             return None;
         }

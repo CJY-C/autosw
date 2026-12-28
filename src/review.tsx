@@ -1,12 +1,13 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FolderSync, FileDown, Pin, PinOff } from "lucide-react";
+import { Pin, PinOff } from "lucide-react";
 import { Inspect } from "./inspect";
 import { Button } from "./button";
 import { Report, Row } from "./types";
 import { summary } from "./batch";
 import { Results } from "./review/results";
 import { Warehouse } from "./review/warehouse";
+import { SyncPanel } from "./review/sync";
 import "./review.css";
 
 type Props = {
@@ -16,6 +17,7 @@ type Props = {
   folder: string | null;
   refresh: () => Promise<boolean>;
   rules: () => void;
+  chooseFolder: () => void;
 };
 
 export function ReviewPage({
@@ -25,8 +27,8 @@ export function ReviewPage({
   folder,
   refresh,
   rules,
+  chooseFolder,
 }: Props) {
-  const setup = useRef<HTMLDetailsElement>(null);
   const batches = r.review.sessions;
   const latest = batches[0];
   const [results, setResults] = useState(!!latest);
@@ -34,7 +36,6 @@ export function ReviewPage({
   const [seen, record] = useState<Row[]>([]);
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
-  const [installed, setInstalled] = useState(false);
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     if (!compact) return;
@@ -71,6 +72,7 @@ export function ReviewPage({
       setResults(true);
       record([]);
       choose(0);
+      document.querySelector("main")?.scrollTo(0, 0);
     }
   }, [latest?.number]);
   async function run(job: () => Promise<unknown>, update = true) {
@@ -89,26 +91,23 @@ export function ReviewPage({
   return (
     <div className="review">
       <div className="toolbar mb-4 review-navigation">
-        {compact ? (
-          <b>批量复评 · {account}</b>
-        ) : (
-          <div className="switch-review">
-            <button
-              className={!results ? "active" : ""}
-              onClick={() => setResults(false)}
-            >
-              全仓选批
-            </button>
-            <button
-              className={results ? "active" : ""}
-              onClick={() => setResults(true)}
-            >
-              强化结果
-              {latest?.open &&
-                " " + summary(latest).count + "/" + latest.entries.length}
-            </button>
-          </div>
-        )}
+        {compact ? <b className="compact-title">复评</b> : null}
+        <div className="switch-review">
+          <button
+            className={!results ? "active" : ""}
+            onClick={() => setResults(false)}
+          >
+            全仓选批
+          </button>
+          <button
+            className={results ? "active" : ""}
+            onClick={() => setResults(true)}
+          >
+            强化结果
+            {latest?.open &&
+              " " + summary(latest).count + "/" + latest.entries.length}
+          </button>
+        </div>
         {results && !!latest && (
           <select
             value={selected.number}
@@ -128,48 +127,38 @@ export function ReviewPage({
             调整止损线
           </Button>
         )}
-        {results && (
-          <Button variant="outline" onClick={pin}>
-            {compact ? (
-              <>
-                <PinOff /> 恢复窗口
-              </>
-            ) : (
-              <>
-                <Pin /> 精简置顶
-              </>
-            )}
-          </Button>
-        )}
-        <button
-          className={"watch-state ml-auto " + (monitoring ? "on" : "")}
-          disabled={compact}
-          title="查看 SWEX 接入说明"
-          onClick={() => {
-            if (setup.current) {
-              setup.current.open = true;
-              setup.current.scrollIntoView({ block: "nearest" });
-            }
-          }}
-        >
-          <FolderSync />
-          {monitoring
-            ? "监控中 · 增量 " + r.review.live + " 枚"
-            : "未监控 · 可手动导入"}
-          {!compact && <u>接入说明</u>}
-        </button>
+        <Button className="ml-auto" variant="outline" onClick={pin}>
+          {compact ? (
+            <>
+              <PinOff /> 恢复窗口
+            </>
+          ) : (
+            <>
+              <Pin /> 精简置顶
+            </>
+          )}
+        </Button>
       </div>
       {error && (
         <div role="alert" className="alert error">
           {error}
         </div>
       )}
+      <SyncPanel
+        account={account}
+        folder={folder}
+        monitoring={monitoring}
+        batch={latest}
+        live={r.review.live}
+        choose={chooseFolder}
+      />
       <Inspect
         c={r.config}
         revision={r.review.revision}
         account={account}
         seen={seen}
         record={record}
+        refresh={refresh}
         batch={latest}
       />
       <div hidden={!results}>
@@ -182,6 +171,20 @@ export function ReviewPage({
             c={r.config}
             latest={selected === latest}
             busy={busy}
+            selectBatch={() => {
+              setResults(false);
+              document.querySelector("main")?.scrollTo(0, 0);
+            }}
+            advance={(picks) =>
+              run(() =>
+                invoke("advance_review", {
+                  account,
+                  number: selected.number,
+                  revision: r.review.revision,
+                  picks,
+                }),
+              )
+            }
             stop={() =>
               run(() =>
                 invoke("stop_review", { account, number: selected.number }),
@@ -218,43 +221,6 @@ export function ReviewPage({
           }
         />
       </div>
-      <section className="review-setup">
-        <details ref={setup} open={!monitoring || undefined}>
-          <summary>接入 SWEX 实时结果与手动复评</summary>
-          <p className="break-all mt-2">当前监控目录　{folder ?? "未选择"}</p>
-          <p>
-            1. 在右上角选择 SWEX 输出目录，先导入完整账号 JSON。监控包含其 live
-            子目录。
-          </p>
-          <p>
-            2. 可启用 SWEX 的 LiveSync 读取单枚强化。批量可尝试将下方插件保存至
-            SWEX 输出目录的 plugins 文件夹，重启 SWEX 并在插件设置启用
-            AutoSWReview。
-          </p>
-          <p>
-            3.
-            在全仓勾选后点「等待结果」，按相同顺序在游戏里选择强化。目录收到带副属性的数据才会自动刷新。若一直未收到，重新导出整仓
-            JSON 即可按 ID 对比。
-          </p>
-          <p>
-            导入的整仓差异可能包含多次操作。请在游戏里选择相同排序，核对同值次序。游戏分数与这里的综合得分算法不同。
-          </p>
-          <div className="toolbar mt-3">
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  setInstalled(await invoke<boolean>("save_review_plugin"));
-                }, false)
-              }
-            >
-              <FileDown /> 保存 AutoSWReview.js
-            </Button>
-            {installed && <p>已保存，请重启 SWEX 并启用插件。</p>}
-          </div>
-        </details>
-      </section>
     </div>
   );
 }

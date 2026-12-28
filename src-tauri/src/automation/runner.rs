@@ -2,7 +2,7 @@
 use super::windows::{hotkeys, Apartment, Game};
 use super::{
     task::*,
-    vision::{Frame, Reading},
+    vision::{Frame, Reading, ReviewQuote},
 };
 use crate::{
     storage::{err, Store},
@@ -33,6 +33,12 @@ mod unsupported {
         }
     }
     impl Game {
+        pub fn is_foreground_game() -> bool {
+            false
+        }
+        pub fn inspect_frame(&self) -> Result<Option<Frame>> {
+            unreachable!()
+        }
         pub fn bind() -> Result<Self> {
             Err("仅支持 Windows Steam".into())
         }
@@ -102,6 +108,7 @@ pub struct Status {
     pub ready: bool,
     pub diagnostics: String,
     pub reading: Option<Reading>,
+    pub review_quote: Option<ReviewQuote>,
 }
 #[derive(Default)]
 struct Inner {
@@ -272,31 +279,50 @@ impl Controller {
         // No debug capture, input, database writes or payment paths here.
         let start = Instant::now();
         let mut last = None;
+        let mut last_quote = None;
         while self.control.load(SeqCst) != STOP && start.elapsed() < Duration::from_secs(1800) {
-            game.guard()?;
             if self.control.load(SeqCst) == PAUSE {
                 last = None;
-                self.update(|s| s.reading = None);
+                last_quote = None;
+                self.update(|s| {
+                    s.reading = None;
+                    s.review_quote = None;
+                });
                 sleep(Duration::from_millis(100));
                 continue;
             }
-            let frame = game.read(true)?;
+            let Some(frame) = game.inspect_frame()? else {
+                last = None;
+                last_quote = None;
+                self.update(|s| {
+                    s.reading = None;
+                    s.review_quote = None;
+                    s.stage.clear();
+                    s.message = "已暂停读屏，切回游戏自动继续".into();
+                });
+                sleep(Duration::from_millis(200));
+                continue;
+            };
             let current = frame
                 .batch_reading()
                 .map(|r| ("批量结果", r))
-                .or_else(|| frame.reading().map(|r| ("符文详情", r)));
+                .or_else(|| frame.review_detail().map(|r| ("符文详情", r)));
+            let quote = frame.review_quote();
             let stable = current.as_ref().filter(|_| last == current);
             self.update(|s| {
+                s.review_quote = quote.clone().filter(|_| last_quote == quote);
                 s.stage = stable.map_or("", |p| p.0).to_owned();
                 s.reading = stable.map(|p| p.1.clone());
-                s.message = if stable.is_some() {
-                    "已连续两帧读到相同属性"
+                s.message = if let Some((name, read)) = stable {
+                    format!("{name} · {} +{}", read.title, read.level)
+                } else if current.is_some() || quote != last_quote {
+                    "正在核对两帧属性…".into()
                 } else {
-                    "等待稳定的符文详情或批量强化结果"
-                }
-                .into()
+                    frame.review_status()
+                };
             });
             last = current;
+            last_quote = quote;
             sleep(Duration::from_millis(280));
         }
         self.log("只读核对已结束");
@@ -311,6 +337,20 @@ impl Controller {
         mut task: Option<Task>,
     ) -> Result<bool> {
         let _apt = Apartment::new()?;
+        if r.mode == Mode::Inspect {
+            self.update(|s| s.message = "请切回游戏，自动开始读屏".into());
+            for _ in 0..300 {
+                if self.control.load(SeqCst) == STOP {
+                    return Ok(false);
+                }
+                if Game::is_foreground_game() {
+                    let game = Game::bind()?;
+                    return self.inspect(&game);
+                }
+                sleep(Duration::from_millis(200));
+            }
+            return Err("未切到游戏，读屏已停止".into());
+        }
         for i in (1..=5).rev() {
             self.update(|s| s.message = format!("{i} 秒后绑定，请切到游戏前台"));
             sleep(Duration::from_secs(1));
@@ -320,9 +360,6 @@ impl Controller {
         }
         let game = Game::bind()?;
         self.log("已连接 Windows 游戏窗口");
-        if r.mode == Mode::Inspect {
-            return self.inspect(&game);
-        }
         let start = Instant::now();
         let mut paying = r.mode == Mode::Run;
         let mut waits = 0;
