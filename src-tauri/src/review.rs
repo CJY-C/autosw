@@ -1,0 +1,515 @@
+//! Read-only batch review. Full SWEX exports are the baseline. Live events
+//! update a sparse, account-local overlay; they never replace a full profile.
+use crate::{
+    gear::{Gear, Profile},
+    score::{Config, Decision},
+    storage::{err, Row, Store},
+    Result,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+mod events;
+pub use events::is_event;
+
+const LIMIT: usize = 30;
+pub fn millis(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub id: String,
+    pub position: usize,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Sample {
+    id: String,
+    position: Option<usize>,
+    before: Option<Gear>,
+    after: Option<Gear>,
+    sold: bool,
+    issue: Option<String>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Session {
+    number: u64,
+    time: u64,
+    source: String,
+    goal: Option<i64>,
+    open: bool,
+    #[serde(default)]
+    unexpected: bool,
+    entries: Vec<Sample>,
+}
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
+pub(crate) struct Book {
+    pub(crate) baseline: u64,
+    #[serde(default)]
+    pub(crate) last_live: u64,
+    // At most four known pre-upgrade stages per present rune, even after
+    // its batch has aged out of the short display history.
+    #[serde(default)]
+    trails: BTreeMap<String, Vec<Gear>>,
+    revision: u64,
+    overlay: BTreeMap<String, Option<Gear>>,
+    sessions: Vec<Session>,
+}
+
+#[derive(Serialize)]
+pub struct Review {
+    pub revision: u64,
+    pub live: usize,
+    pub sessions: Vec<BatchView>,
+}
+#[derive(Serialize)]
+pub struct BatchView {
+    pub number: u64,
+    pub time: u64,
+    pub source: String,
+    pub goal: Option<i64>,
+    pub open: bool,
+    pub unexpected: bool,
+    pub entries: Vec<ResultView>,
+}
+#[derive(Serialize)]
+pub struct ResultView {
+    pub id: String,
+    pub position: Option<usize>,
+    pub before: Option<Row>,
+    pub after: Option<Row>,
+    pub sold: bool,
+    pub issue: Option<String>,
+}
+fn by_id(profile: &Profile) -> HashMap<&str, &Gear> {
+    profile
+        .items
+        .iter()
+        .filter(|g| g.kind == "符文")
+        .map(|g| (g.id.as_str(), g))
+        .collect()
+}
+fn same_identity(a: &Gear, b: &Gear) -> bool {
+    a.id == b.id
+        && a.kind == b.kind
+        && a.group == b.group
+        && a.slot == b.slot
+        && a.stars == b.stars
+        && a.quality == b.quality
+        && a.ancient == b.ancient
+        && a.main == b.main
+        && a.innate == b.innate
+}
+fn same_stats(a: &Gear, b: &Gear) -> bool {
+    same_identity(a, b)
+        && a.level == b.level
+        && a.value == b.value
+        && a.subs.len() == b.subs.len()
+        && a.subs.iter().all(|s| b.subs.contains(s))
+}
+
+// A changed grind, conversion, missing stat or second change at a single
+// milestone is not evidence of a normal power-up. Never recommend selling it.
+fn issue(a: &Gear, b: &Gear) -> Option<String> {
+    if !same_identity(a, b) || b.level <= a.level || b.value <= a.value {
+        return Some("身份、等级或主属性变化不符".into());
+    }
+    let rolls = (b.level.min(12) / 3 - a.level.min(12) / 3) as usize;
+    if b.subs.len() < a.subs.len() {
+        return Some("原副属性消失".into());
+    }
+    let mut changes = 0;
+    for old in &a.subs {
+        let Some(new) = b.subs.iter().find(|s| s.code == old.code) else {
+            return Some("原副属性消失".into());
+        };
+        if old.grind != new.grind || old.converted != new.converted || new.base < old.base {
+            return Some("同时发生研磨、转换或数值回退".into());
+        }
+        changes += usize::from(new.base > old.base);
+    }
+    changes += b.subs.len() - a.subs.len();
+    if changes > rolls || (rolls > 0 && changes == 0) {
+        return Some("变化词条数与强化档位不符".into());
+    }
+    None
+}
+
+impl Session {
+    fn pending(&self) -> bool {
+        self.goal.is_some_and(|goal| {
+            self.entries.iter().any(|e| {
+                e.position.is_some() && !e.sold && e.after.as_ref().is_none_or(|g| g.level < goal)
+            })
+        })
+    }
+}
+impl Book {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub(crate) fn evaluate(&self, cfg: &Config, g: &Gear) -> Decision {
+        cfg.evaluate_with(
+            g,
+            self.trails
+                .get(&g.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        )
+    }
+    fn remember(&mut self, sample: &Sample) {
+        let (Some(a), Some(b)) = (&sample.before, &sample.after) else {
+            return;
+        };
+        if sample.issue.is_some() {
+            self.trails.remove(&sample.id);
+            return;
+        }
+        let stage = a.level / 3;
+        if stage >= b.level.min(12) / 3 {
+            return;
+        }
+        let trail = self.trails.entry(sample.id.clone()).or_default();
+        trail.retain(|g| g.level / 3 < stage);
+        trail.push(a.clone());
+    }
+    pub(crate) fn apply(&self, p: &mut Profile) {
+        if self.overlay.is_empty() {
+            return;
+        }
+        let mut pending = self.overlay.clone();
+        p.items.retain_mut(|g| match pending.remove(&g.id) {
+            Some(Some(new)) => {
+                *g = new;
+                true
+            }
+            Some(None) => false,
+            None => true,
+        });
+        p.items.extend(pending.into_values().flatten());
+    }
+    pub(crate) fn view(self, cfg: &Config, items: &[Row], marks: &[String]) -> Review {
+        let current: HashMap<_, _> = items
+            .iter()
+            .map(|r| (r.gear.id.as_str(), &r.gear))
+            .collect();
+        let score = |gear: Gear| Row {
+            decision: cfg.evaluate_with(
+                &gear,
+                self.trails
+                    .get(&gear.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            ),
+            gear,
+        };
+        let mut sessions = Vec::new();
+        for b in self.sessions {
+            let mut entries = vec![];
+            for e in b.entries {
+                let mut issue = e.issue;
+                let cur = current.get(e.id.as_str()).copied();
+                if !e.sold {
+                    if marks.contains(&e.id) {
+                        issue = Some("本地已标记，保留复核".into())
+                    } else if cur.is_none() {
+                        issue = Some("当前仓库已找不到该 ID".into())
+                    } else if let (Some(after), Some(g)) = (&e.after, cur) {
+                        if !same_stats(g, after) {
+                            issue = Some("已有更新的属性，勿按此记录出售".into())
+                        } else if !g.protected.is_empty() || !g.warnings.is_empty() {
+                            issue = Some(
+                                [g.protected.join("、"), g.warnings.join("、")]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("、"),
+                            );
+                        }
+                    }
+                }
+                entries.push(ResultView {
+                    id: e.id,
+                    position: e.position,
+                    before: e.before.map(score),
+                    after: e.after.map(score),
+                    sold: e.sold,
+                    issue,
+                });
+            }
+            sessions.push(BatchView {
+                number: b.number,
+                time: b.time,
+                goal: b.goal,
+                source: b.source,
+                open: b.open,
+                unexpected: b.unexpected,
+                entries,
+            });
+        }
+        Review {
+            revision: self.revision,
+            live: self.overlay.len(),
+            sessions,
+        }
+    }
+    fn push(&mut self, source: &str, goal: Option<i64>, entries: Vec<Sample>) {
+        let number = self.sessions.first().map_or(1, |b| b.number + 1);
+        if let Some(b) = self.sessions.first_mut() {
+            b.open = false
+        }
+        self.sessions.insert(
+            0,
+            Session {
+                number,
+                time: millis(SystemTime::now()) / 1000,
+                source: source.into(),
+                goal,
+                open: goal.is_some(),
+                unexpected: false,
+                entries,
+            },
+        );
+        self.sessions.truncate(12);
+    }
+    fn update(&mut self, source: &str, mut received: Vec<Sample>) {
+        if received.is_empty() {
+            return;
+        }
+        if let Some(wait) = self.sessions.first_mut().filter(|s| s.open) {
+            for incoming in received.drain(..) {
+                if let Some(expected) = wait.entries.iter_mut().find(|e| e.id == incoming.id) {
+                    if let (Some(before), Some(after)) = (&expected.before, &incoming.after) {
+                        expected.issue = issue(before, after).or(incoming.issue);
+                        if wait.goal.is_some_and(|n| after.level > n) {
+                            expected.issue = Some("实际强化超过目标档位".into());
+                            wait.unexpected = true;
+                        } else if wait.goal.is_some_and(|n| after.level < n) {
+                            // Some exporters report each intermediate level.
+                            expected.issue = Some("尚未到达目标档位".into());
+                        }
+                    } else {
+                        expected.issue = incoming.issue
+                    }
+                    expected.after = incoming.after;
+                } else {
+                    wait.unexpected = true;
+                    wait.entries.push(incoming);
+                }
+            }
+            wait.source = source.into();
+            wait.open = wait.pending();
+        } else {
+            self.push(source, None, received);
+        }
+    }
+    pub(crate) fn profile(
+        &mut self,
+        previous: Option<&mut Profile>,
+        next: &Profile,
+        modified: u64,
+    ) -> Result<()> {
+        if let Some(prev) = previous {
+            self.apply(prev);
+            let old = by_id(prev);
+            let mut entries = vec![];
+            let present = by_id(next);
+            self.trails.retain(
+                |id, _| match (old.get(id.as_str()), present.get(id.as_str())) {
+                    (Some(a), Some(b)) => {
+                        same_identity(a, b) && (a.level < b.level || same_stats(a, b))
+                    }
+                    _ => false,
+                },
+            );
+            for g in next.items.iter().filter(|g| g.kind == "符文") {
+                if old
+                    .get(g.id.as_str())
+                    .is_some_and(|a| same_identity(a, g) && a.level > g.level)
+                {
+                    return Err(format!("{} 等级回退，请使用最新完整导出", g.id));
+                }
+                if let Some(a) = old.get(g.id.as_str()).filter(|a| a.level < g.level) {
+                    entries.push(Sample {
+                        id: g.id.clone(),
+                        before: Some((*a).clone()),
+                        after: Some(g.clone()),
+                        sold: false,
+                        position: None,
+                        issue: issue(a, g),
+                    });
+                }
+            }
+            for sample in &entries {
+                self.remember(sample)
+            }
+            self.update("整仓对比", entries);
+        }
+        self.baseline = modified;
+        self.last_live = 0;
+        self.overlay.clear();
+        Ok(())
+    }
+}
+
+impl Store {
+    pub(crate) fn book(&self, account: &str) -> Result<Book> {
+        let data = self.get(&format!("review:{account}"))?;
+        if data.is_none() {
+            // Accounts created before the live overlay existed.
+            return Ok(Book {
+                baseline: self.snapshot_time(account)?,
+                ..Default::default()
+            });
+        }
+        data.map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(err)
+            .map(Option::unwrap_or_default)
+    }
+    pub(crate) fn save_book(&self, account: &str, b: &mut Book) -> Result<()> {
+        b.revision += 1;
+        self.put(
+            &format!("review:{account}"),
+            &serde_json::to_string(&b).map_err(err)?,
+        )
+    }
+    pub fn plan_review(
+        &self,
+        account: &str,
+        revision: u64,
+        goal: i64,
+        picks: &[Pick],
+    ) -> Result<()> {
+        let report = self.report(account, None)?;
+        if report.review.revision != revision {
+            return Err("仓库已更新，请重新核对本批".into());
+        }
+        if picks.is_empty() || picks.len() > LIMIT || !matches!(goal, 3 | 6 | 9 | 12) {
+            return Err("请选择同一目标档位的 1 至 30 枚符文".into());
+        }
+        let mut entries = vec![];
+        let mut positions = HashSet::new();
+        let mut ids = HashSet::new();
+        for p in picks {
+            let row = report
+                .items
+                .iter()
+                .find(|r| r.gear.id == p.id)
+                .ok_or("符文不存在")?;
+            let g = &row.gear;
+            if g.stars != 6
+                || !g.warnings.is_empty()
+                || !g.protected.is_empty()
+                || !positions.insert(p.position)
+                || p.position == 0
+                || !ids.insert(&p.id)
+                || p.position > report.items.len()
+                || g.kind != "符文"
+                || !matches!(row.decision.action.as_str(), "强化" | "保留" | "出售")
+                || g.level >= goal
+                || report.marks.contains(&p.id)
+            {
+                return Err("符文已受保护、重复、无法评估或已达到目标档位".into());
+            }
+            entries.push(Sample {
+                id: p.id.clone(),
+                before: Some(g.clone()),
+                after: None,
+                sold: false,
+                position: Some(p.position),
+                issue: None,
+            });
+        }
+        let mut b = self.book(account)?;
+        if b.sessions.first().is_some_and(|s| s.open) {
+            return Err("请先结束当前批次".into());
+        }
+        b.push("等待结果", Some(goal), entries);
+        self.save_book(account, &mut b)
+    }
+    pub fn stop_review(&self, account: &str, number: u64) -> Result<()> {
+        let mut b = self.book(account)?;
+        let s = b
+            .sessions
+            .first_mut()
+            .filter(|s| s.number == number && s.open)
+            .ok_or("该批次已结束")?;
+        s.open = false;
+        self.save_book(account, &mut b)
+    }
+}
+
+#[derive(Serialize)]
+pub struct Identified {
+    pub row: Row,
+    pub provisional: bool,
+}
+// Screen matches are ephemeral. Never write OCR values to the SWEX profile,
+// history, sale state or a pending plan. Include protected and unselected
+// duplicates when checking uniqueness.
+impl Store {
+    pub fn identify_review(
+        &self,
+        account: &str,
+        revision: u64,
+        reading: &crate::automation::vision::Reading,
+    ) -> Result<Identified> {
+        let report = self.report(account, None)?;
+        if report.review.revision != revision {
+            return Err("仓库已更新，请重新读取".into());
+        }
+        let pending = report
+            .review
+            .sessions
+            .first()
+            .filter(|s| s.open && s.goal == Some(reading.level));
+        let mut found = None;
+        for mut row in report.items {
+            let g = &row.gear;
+            let provisional = !reading.matches(g);
+            let mut observed = None;
+            if provisional {
+                if pending.is_none()
+                    || g.kind != "符文"
+                    || crate::automation::task::next(g) != reading.level
+                {
+                    continue;
+                }
+                let Some(next) = reading.upgraded(g, reading.level) else {
+                    continue;
+                };
+                observed = Some(next);
+            }
+            if found.is_some() {
+                return Err("同属性候选不唯一，请核对 ID".into());
+            }
+            if let Some(next) = observed {
+                if !pending.is_some_and(|s| {
+                    s.entries
+                        .iter()
+                        .any(|e| e.id == g.id && !e.sold && e.position.is_some())
+                }) {
+                    return Err("可能与本批以外的符文混淆，等待导出".into());
+                }
+                let mut book = self.book(account)?;
+                let trail = book.trails.entry(g.id.clone()).or_default();
+                trail.push(g.clone());
+                row.decision = report.config.evaluate_with(&next, trail);
+                if row.decision.rolls.is_none() {
+                    return Err("读数与强化范围不符".into());
+                }
+                row.gear = next;
+            }
+            if report.marks.contains(&row.gear.id) {
+                row.decision.action = "复核".into();
+                row.decision.reasons = vec!["本地已标记".into()];
+            }
+            found = Some(Identified { row, provisional });
+        }
+        found.ok_or_else(|| "未找到唯一匹配，请等待完整结果".into())
+    }
+}

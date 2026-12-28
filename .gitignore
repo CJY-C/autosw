@@ -10,3 +10,5 @@ src-tauri/gen/
 !src-tauri/capabilities/*.json
 !examples/demo.json
 captures/
+!examples/batch-before.json
+!examples/batch-result.json

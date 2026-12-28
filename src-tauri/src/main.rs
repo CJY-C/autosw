@@ -4,6 +4,7 @@ use autosw::{
         runner::{Controller, Request as AutoRequest, Status as AutoStatus},
         task::Attempt,
     },
+    review::Pick,
     score::{Config, CUTS},
     storage::{err, Account, Report, Store},
     watcher::{watch, Monitor},
@@ -17,7 +18,13 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+struct WindowSize {
+    size: tauri::PhysicalSize<u32>,
+    position: tauri::PhysicalPosition<i32>,
+    maximized: bool,
+}
 struct App {
+    normal_window: Mutex<Option<WindowSize>>,
     db: Arc<Mutex<Store>>,
     controller: Controller,
     monitor: Mutex<Option<Monitor>>,
@@ -26,6 +33,44 @@ impl App {
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>> {
         self.db.lock().map_err(err)
     }
+}
+#[tauri::command]
+async fn review_compact(window: tauri::Window, state: State<'_, App>, enabled: bool) -> Result<()> {
+    let mut normal = state.normal_window.lock().map_err(err)?;
+    if enabled {
+        if normal.is_some() {
+            return Ok(());
+        }
+        let previous = WindowSize {
+            size: window.inner_size().map_err(err)?,
+            position: window.outer_position().map_err(err)?,
+            maximized: window.is_maximized().map_err(err)?,
+        };
+        if previous.maximized {
+            window.unmaximize().map_err(err)?
+        }
+        *normal = Some(previous);
+        window
+            .set_min_size(Some(tauri::LogicalSize::new(460., 420.)))
+            .map_err(err)?;
+        window
+            .set_size(tauri::LogicalSize::new(540., 680.))
+            .map_err(err)?;
+        window.set_always_on_top(true).map_err(err)?;
+    } else if let Some(previous) = normal.as_ref() {
+        window.set_always_on_top(false).map_err(err)?;
+        window
+            .set_min_size(Some(tauri::LogicalSize::new(960., 660.)))
+            .map_err(err)?;
+        if previous.maximized {
+            window.maximize().map_err(err)?
+        } else {
+            window.set_size(previous.size).map_err(err)?;
+            window.set_position(previous.position).map_err(err)?
+        }
+        *normal = None;
+    }
+    Ok(())
 }
 #[tauri::command]
 fn status(
@@ -114,6 +159,47 @@ fn directory(app: AppHandle, path: String) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
+async fn identify_review(
+    state: State<'_, App>,
+    account: String,
+    revision: u64,
+    reading: autosw::automation::vision::Reading,
+) -> Result<autosw::review::Identified> {
+    state.store()?.identify_review(&account, revision, &reading)
+}
+#[tauri::command]
+fn plan_review(
+    state: State<App>,
+    account: String,
+    revision: u64,
+    goal: i64,
+    picks: Vec<Pick>,
+) -> Result<()> {
+    state.store()?.plan_review(&account, revision, goal, &picks)
+}
+#[tauri::command]
+fn stop_review(state: State<App>, account: String, number: u64) -> Result<()> {
+    state.store()?.stop_review(&account, number)
+}
+#[tauri::command]
+async fn save_review_plugin(app: AppHandle) -> Result<bool> {
+    let Some(path) = app
+        .dialog()
+        .file()
+        .add_filter("SWEX JavaScript", &["js"])
+        .set_file_name("AutoSWReview.js")
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = path.into_path().map_err(err)?;
+    if path.file_name().and_then(|p| p.to_str()) != Some("AutoSWReview.js") {
+        return Err("请使用默认文件名 AutoSWReview.js".into());
+    }
+    fs::write(path, include_bytes!("../../swex/autosw-review.cjs")).map_err(err)?;
+    Ok(true)
+}
+#[tauri::command]
 fn auto_start(app: AppHandle, state: State<App>, request: AutoRequest) -> Result<()> {
     state.controller.start(
         state.db.clone(),
@@ -143,6 +229,7 @@ fn main() {
             let db = Store::open(&dir.join("autosw.sqlite")).map_err(std::io::Error::other)?;
             let root = db.get("directory").map_err(std::io::Error::other)?;
             app.manage(App {
+                normal_window: Mutex::default(),
                 db: Arc::new(Mutex::new(db)),
                 controller: Controller::default(),
                 monitor: Mutex::new(None),
@@ -154,11 +241,16 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            review_compact,
             import_file,
             report,
             mark,
             export_csv,
             directory,
+            plan_review,
+            identify_review,
+            stop_review,
+            save_review_plugin,
             auto_start,
             auto_status,
             auto_control,

@@ -1,6 +1,9 @@
 #[cfg(windows)]
 use super::windows::{hotkeys, Apartment, Game};
-use super::{task::*, vision::Frame};
+use super::{
+    task::*,
+    vision::{Frame, Reading},
+};
 use crate::{
     storage::{err, Store},
     Result,
@@ -53,6 +56,7 @@ use unsupported::*;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum Mode {
     Preview,
+    Inspect,
     Rehearse,
     Auto,
     Run,
@@ -77,6 +81,7 @@ struct Batch {
     advanced: bool,
     exact: bool,
     snapshot: i64,
+    revision: u64,
     config: Option<String>,
 }
 #[derive(Default, Clone, Serialize)]
@@ -96,6 +101,7 @@ pub struct Status {
     pub current: Option<String>,
     pub ready: bool,
     pub diagnostics: String,
+    pub reading: Option<Reading>,
 }
 #[derive(Default)]
 struct Inner {
@@ -142,6 +148,12 @@ impl Controller {
     pub fn control(&self, op: &str) -> Result<()> {
         match op {
             "stop" => self.control.store(STOP, SeqCst),
+            "stop_inspect" => {
+                let i = self.inner.lock().map_err(err)?;
+                if i.view.mode == "Inspect" {
+                    self.control.store(STOP, SeqCst)
+                }
+            }
             "pause" => {
                 let _ = self.control.compare_exchange(RUN, PAUSE, SeqCst, SeqCst);
             }
@@ -167,9 +179,10 @@ impl Controller {
                 advanced: r.advanced,
                 exact: r.exact,
                 snapshot: d.snapshot(&r.account)?,
+                revision: report.review.revision,
                 config: d.get(&format!("config:{}", r.account))?,
             };
-            let task = if r.mode == Mode::Preview {
+            let task = if matches!(r.mode, Mode::Preview | Mode::Inspect) {
                 None
             } else {
                 if d.audit(&r.account, &report)?
@@ -255,6 +268,40 @@ impl Controller {
         });
         Ok(())
     }
+    fn inspect(&self, game: &Game) -> Result<bool> {
+        // No debug capture, input, database writes or payment paths here.
+        let start = Instant::now();
+        let mut last = None;
+        while self.control.load(SeqCst) != STOP && start.elapsed() < Duration::from_secs(1800) {
+            game.guard()?;
+            if self.control.load(SeqCst) == PAUSE {
+                last = None;
+                self.update(|s| s.reading = None);
+                sleep(Duration::from_millis(100));
+                continue;
+            }
+            let frame = game.read(true)?;
+            let current = frame
+                .batch_reading()
+                .map(|r| ("批量结果", r))
+                .or_else(|| frame.reading().map(|r| ("符文详情", r)));
+            let stable = current.as_ref().filter(|_| last == current);
+            self.update(|s| {
+                s.stage = stable.map_or("", |p| p.0).to_owned();
+                s.reading = stable.map(|p| p.1.clone());
+                s.message = if stable.is_some() {
+                    "已连续两帧读到相同属性"
+                } else {
+                    "等待稳定的符文详情或批量强化结果"
+                }
+                .into()
+            });
+            last = current;
+            sleep(Duration::from_millis(280));
+        }
+        self.log("只读核对已结束");
+        Ok(false)
+    }
     fn run(
         &self,
         db: &Mutex<Store>,
@@ -273,6 +320,9 @@ impl Controller {
         }
         let game = Game::bind()?;
         self.log("已连接 Windows 游戏窗口");
+        if r.mode == Mode::Inspect {
+            return self.inspect(&game);
+        }
         let start = Instant::now();
         let mut paying = r.mode == Mode::Run;
         let mut waits = 0;
@@ -363,8 +413,10 @@ impl Controller {
                 return Ok(t.queue.is_empty());
             }
             let d = db.lock().map_err(err)?;
-            if d.snapshot(&r.account)? != batch.snapshot {
-                return Err("收到新快照".into());
+            if d.snapshot(&r.account)? != batch.snapshot
+                || d.book(&r.account)?.revision() != batch.revision
+            {
+                return Err("收到仓库更新，请重新核对".into());
             }
             if let Action::Record(ref g) = action {
                 d.record(&r.account, &g.id, g.clone(), t.message.clone())?
@@ -402,7 +454,9 @@ impl Controller {
                 return Err("目标区域变化，已取消输入".into());
             }
             let d = db.lock().map_err(err)?;
-            if d.snapshot(&r.account)? != batch.snapshot {
+            if d.snapshot(&r.account)? != batch.snapshot
+                || d.book(&r.account)?.revision() != batch.revision
+            {
                 return Err("快照已更新".into());
             }
             if let Action::Pay(a) = &action {

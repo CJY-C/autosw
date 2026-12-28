@@ -1,4 +1,8 @@
-use crate::{gear::Gear, Result};
+use crate::{
+    gear::Gear,
+    rolls::{self, Rolls},
+    Result,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -22,8 +26,24 @@ pub struct Rule {
     pub min: f64,
     pub level: Option<i64>,
 }
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Cutoff {
+    #[serde(deserialize_with = "crate::gear::read_group")]
+    pub group: String,
+    pub slot: i64,
+    pub quality: i64,
+    pub main: i64,
+    pub stat: i64,
+    pub raw: bool,
+    pub minima: [f64; 4],
+}
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
+    #[serde(default)]
+    pub cutoffs: Vec<Cutoff>,
+    #[serde(default)]
+    pub first_cutoff_only: bool,
     pub tier: usize,
     pub metrics: BTreeMap<i64, Metric>,
     pub rules: Vec<Rule>,
@@ -100,11 +120,14 @@ impl Default for Config {
             tier: 2,
             metrics,
             rules: vec![],
+            cutoffs: vec![],
+            first_cutoff_only: false,
         }
     }
 }
 #[derive(Serialize)]
 pub struct Decision {
+    pub rolls: Option<Rolls>,
     pub action: String,
     pub reasons: Vec<String>,
     pub score: Option<f64>,
@@ -126,6 +149,9 @@ impl Rule {
                     .any(|s| s.code == self.sub && s.base + s.grind >= self.min))
     }
 }
+fn possible(slot: i64, code: i64) -> bool {
+    !matches!((slot, code), (1, 5 | 6) | (3, 3 | 4))
+}
 impl Config {
     pub fn validate(&self) -> Result<()> {
         if self.tier >= 5
@@ -135,6 +161,21 @@ impl Config {
             })
         {
             return Err("请检查档位、平均值、上限及权重".into());
+        }
+        for r in &self.cutoffs {
+            let known = |k: i64| k == 0 || (k < 100 && self.metrics.contains_key(&k));
+            if !(known(r.stat) || matches!(r.stat, -2 | -1))
+                || !known(r.main)
+                || !(0..=6).contains(&r.slot)
+                || !(0..=5).contains(&r.quality)
+                || r.minima.iter().any(|n| {
+                    !n.is_finite()
+                        || !(0.0..=10000.).contains(n)
+                        || (r.stat < 0 && (*n > 4. || n.fract() != 0.))
+                })
+            {
+                return Err("请检查符文各档止损线".into());
+            }
         }
         for r in &self.rules {
             if !matches!(r.action.as_str(), "保留" | "忽略" | "强化" | "出售")
@@ -150,7 +191,114 @@ impl Config {
         }
         Ok(())
     }
+    fn below_cutoff(
+        &self,
+        g: &Gear,
+        score: Option<f64>,
+        rolls: Option<&Rolls>,
+    ) -> Option<(&'static str, String)> {
+        if g.kind != "符文" || !(3..=12).contains(&g.level) {
+            return None;
+        }
+        let stage = (g.level / 3) as usize;
+        let mut failed = Vec::new();
+        let mut uncertain = false;
+        let rules = self.cutoffs.iter().enumerate().filter(|(_, r)| {
+            r.minima[stage - 1] > 0.
+                && (r.group.is_empty() || r.group == g.group)
+                && (r.slot == 0 || r.slot == g.slot)
+                && (r.main == 0 || r.main == g.main)
+                && (r.quality == 0 || r.quality == g.quality)
+                && r.stat != g.main
+                && !g.innate.is_some_and(|(k, _)| k == r.stat)
+                && possible(g.slot, r.stat)
+        });
+        for (index, rule) in rules {
+            let threshold = rule.minima[stage - 1];
+            let (name, lo, hi) = match rule.stat {
+                -1 | -2 => {
+                    let r = rolls?;
+                    let (name, [lo, hi]) = if rule.stat == -1 {
+                        ("满跳次数", r.maxed)
+                    } else {
+                        ("最长连跳", r.chain)
+                    };
+                    (name.to_string(), lo as f64, hi as f64)
+                }
+                0 => ("综合得分".to_owned(), score?, score?),
+                code => {
+                    let val = g
+                        .subs
+                        .iter()
+                        .find(|s| s.code == code)
+                        .map(|s| s.base + if rule.raw { 0. } else { s.grind })
+                        .unwrap_or(0.);
+                    let prefix = if rule.raw { "精炼前" } else { "" };
+                    (
+                        format!("{prefix}{}", self.metrics.get(&code)?.name),
+                        val,
+                        val,
+                    )
+                }
+            };
+            if lo + 1e-9 >= threshold {
+                return None;
+            }
+            let display = if lo != hi {
+                format!("{lo}–{hi}")
+            } else if rule.stat == 0 {
+                format!("{lo:.2}")
+            } else {
+                lo.to_string()
+            };
+            let relation = if hi + 1e-9 >= threshold {
+                uncertain = true;
+                "可能达到"
+            } else {
+                "低于"
+            };
+            failed.push(format!(
+                "#{} {name} {display} {relation} {threshold}",
+                index + 1
+            ));
+            if self.first_cutoff_only {
+                break;
+            }
+        }
+        if failed.is_empty() {
+            return None;
+        }
+        let action = if uncertain { "复核" } else { "出售" };
+        Some((
+            action,
+            format!("+{} 止损 · {}", stage * 3, failed.join("，")),
+        ))
+    }
+    fn ceiling(&self, g: &Gear, score: f64) -> f64 {
+        let steps = 4 - (g.level / 3) as usize;
+        let reveals = 4usize.saturating_sub(g.subs.len()).min(steps);
+        let mut best: f64 = 0.;
+        let mut fresh = vec![];
+        for (&code, m) in self.metrics.range(..100) {
+            let points = m.max / m.avg * m.weight;
+            if g.subs.iter().any(|s| s.code == code) {
+                best = best.max(points)
+            } else if code != g.main
+                && !g.innate.is_some_and(|(k, _)| k == code)
+                && possible(g.slot, code)
+            {
+                fresh.push(points)
+            }
+        }
+        // Existing rolls can repeat, newly revealed substats must be distinct.
+        fresh.sort_by(|a, b| b.total_cmp(a));
+        score + best * (steps - reveals) as f64 + fresh.iter().take(reveals).sum::<f64>()
+    }
     pub fn evaluate(&self, g: &Gear) -> Decision {
+        self.evaluate_with(g, &[])
+    }
+    pub(crate) fn evaluate_with(&self, g: &Gear, previous: &[Gear]) -> Decision {
+        let rolls = rolls::analyze(g, previous);
         let art = g.kind == "神器";
         let cut = CUTS[art as usize][self.tier];
         let mut reasons = g.protected.clone();
@@ -178,21 +326,10 @@ impl Config {
             reasons.push("副属性无法计分".into())
         }
         let target = (!art && (0..12).contains(&g.level)).then(|| (g.level / 3 + 1) * 3);
-        // Optimistic upper bound. Newly revealed stats may also roll on later steps.
-        let potential = target.and_then(|_| {
-            let best = self
-                .metrics
-                .iter()
-                .filter(|(code, _)| {
-                    **code < 100
-                        && **code != g.main
-                        && !g.innate.is_some_and(|(c, _)| c == **code)
-                        && (g.subs.len() < 4 || g.subs.iter().any(|s| s.code == **code))
-                })
-                .map(|(_, m)| m.max / m.avg * m.weight)
-                .fold(0., f64::max);
-            Some(score? + (4 - g.level / 3) as f64 * best)
-        });
+        let potential = target.and_then(|_| score.map(|n| self.ceiling(g, n)));
+        if !art && rolls.is_none() && reasons.is_empty() {
+            reasons.push("副属性与可用强化档位不符，无法还原跳数".into())
+        }
         let action = if !g.protected.is_empty() {
             "保护"
         } else if !reasons.is_empty() {
@@ -205,6 +342,9 @@ impl Config {
         {
             reasons.push(format!("命中自定义规则 #{}", index + 1));
             rule.action.as_str()
+        } else if let Some((action, reason)) = self.below_cutoff(g, score, rolls.as_ref()) {
+            reasons.push(reason);
+            action
         } else if score.is_some_and(|s| s + 1e-9 >= cut) {
             reasons.push("当前得分达到保留线".into());
             "保留"
@@ -212,10 +352,14 @@ impl Config {
             reasons.push("仍有达标潜力，强化后重新评估".into());
             "强化"
         } else {
-            reasons.push("当前得分及强化潜力均低于保留线".into());
+            reasons.push(match potential {
+                Some(n) => format!("至 +12 最高约 {n:.2} 分，低于保留线 {cut}"),
+                None => format!("副属性已定型，得分未达保留线 {cut}"),
+            });
             "出售"
         };
         Decision {
+            rolls,
             action: action.into(),
             reasons,
             score,

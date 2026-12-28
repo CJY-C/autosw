@@ -539,3 +539,46 @@ impl Frame {
         }
     }
 }
+
+// Isolated from the pages used for input. A result popup can be inspected
+// without ever turning its controls into click targets.
+impl Frame {
+    pub fn batch_reading(&self) -> Option<Reading> {
+        if !self.region(485, 24, 1060, 117).contains("强化")
+            || !self.region(1020, 846, 1470, 990).contains("取消")
+        {
+            return None;
+        }
+        let name = self.region(110, 250, 742, 346);
+        let name = name.strip_prefix('+')?;
+        let n = name.bytes().take_while(u8::is_ascii_digit).count();
+        let level = amount(&name[..n])? as i64;
+        let title = name[n..].rsplit('的').next()?.to_owned();
+        if !title.contains("符文(") || !title.ends_with(')') || !(1..=15).contains(&level) {
+            return None;
+        }
+        let main = stat(&self.region(211, 347, 538, 409))?;
+        let mut lines = vec![];
+        let innate = self.region(211, 409, 538, 461);
+        if !innate.is_empty() {
+            lines.push(stat(&innate)?);
+        }
+        for y in [510, 555, 600, 645] {
+            let value = self.region(65, y - 22, 674, y + 22);
+            if !value.is_empty() {
+                let base = value.split(['(', '▲', '↑', '△']).next()?;
+                lines.push(stat(base)?);
+            }
+        }
+        lines.sort();
+        if lines.is_empty() || lines.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
+        Some(Reading {
+            title,
+            level,
+            main,
+            lines,
+        })
+    }
+}

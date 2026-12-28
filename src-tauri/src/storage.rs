@@ -1,5 +1,6 @@
 use crate::{
     gear::{parse, Gear, Profile},
+    review::{self, Review},
     score::{Config, Decision},
     Result,
 };
@@ -33,6 +34,7 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct Report {
+    pub review: Review,
     pub items: Vec<Row>,
     pub history: Vec<Change>,
     pub config: Config,
@@ -40,6 +42,17 @@ pub struct Report {
 }
 
 impl Store {
+    pub(crate) fn snapshot_time(&self, account: &str) -> Result<u64> {
+        self.0
+            .query_row(
+                "SELECT time FROM snapshots WHERE account=? ORDER BY id DESC LIMIT 1",
+                [account],
+                |r| r.get::<_, u64>(0),
+            )
+            .optional()
+            .map_err(err)
+            .map(|s| s.unwrap_or(0) * 1000)
+    }
     pub fn snapshot_id(&self, account: &str) -> Result<i64> {
         self.0
             .query_row(
@@ -81,7 +94,7 @@ impl Store {
             .map_err(err)?;
         out.collect::<rusqlite::Result<_>>().map_err(err)
     }
-    fn latest(&self, account: &str) -> Result<Option<String>> {
+    pub(crate) fn latest(&self, account: &str) -> Result<Option<String>> {
         self.0
             .query_row(
                 "SELECT data FROM snapshots WHERE account=? ORDER BY id DESC LIMIT 1",
@@ -102,15 +115,55 @@ impl Store {
         if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
             return Err("文件无效或超过 128 MB".into());
         }
-        self.save(parse(&fs::read(path).map_err(err)?)?)
+        let modified = review::millis(meta.modified().map_err(err)?);
+        let bytes = fs::read(path).map_err(err)?;
+        if meta.len() != bytes.len() as u64
+            || fs::metadata(path).and_then(|m| m.modified()).map_err(err)?
+                != meta.modified().map_err(err)?
+        {
+            return Err("文件仍在写入".into());
+        }
+        if path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|s| s.eq_ignore_ascii_case("live"))
+            || (bytes.len() <= 2 * 1024 * 1024 && bytes.windows(8).any(|w| w == b"\"action\""))
+        {
+            let value: serde_json::Value =
+                serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(&bytes))
+                    .map_err(|_| "无法读取事件文件")?;
+            if review::is_event(&value) {
+                return self.import_event(&value, modified);
+            }
+            if value.get("action").is_some() && value.get("wizard_id").is_some() {
+                return Ok((String::new(), false));
+            }
+        }
+        self.save_at(parse(&bytes)?, modified)
     }
     pub fn save(&self, p: Profile) -> Result<(String, bool)> {
+        self.save_at(p, review::millis(std::time::SystemTime::now()))
+    }
+    fn save_at(&self, p: Profile, modified: u64) -> Result<(String, bool)> {
         let data = serde_json::to_string(&p).map_err(err)?;
         let old = self.latest(&p.account)?;
-        if old.as_ref() == Some(&data) {
+        let mut book = self.book(&p.account)?;
+        if modified < book.last_live.max(book.baseline) && old.is_some() {
             return Ok((p.account, false));
         }
-        let prev: Option<Profile> = old
+        if old.as_ref() == Some(&data) && book.last_live == 0 {
+            // A fresh export with identical content is still a watermark for
+            // older, previously unobserved SWEX events.
+            if modified > book.baseline {
+                book.baseline = modified;
+                self.put(
+                    &format!("review:{}", p.account),
+                    &serde_json::to_string(&book).map_err(err)?,
+                )?;
+            }
+            return Ok((p.account, false));
+        }
+        let mut prev: Option<Profile> = old
             .map(|v| serde_json::from_str(&v))
             .transpose()
             .map_err(err)?;
@@ -131,17 +184,23 @@ impl Store {
         let mut removed: Vec<_> = map.into_keys().collect();
         removed.sort();
         let delta = serde_json::to_string(&(added, removed, changed)).map_err(err)?;
+        let tx = self.0.unchecked_transaction().map_err(err)?;
+        book.profile(prev.as_mut(), &p, modified)?;
+        self.save_book(&p.account, &mut book)?;
         self.0
             .execute(
                 "INSERT INTO snapshots(account,name,data,delta) VALUES(?,?,?,?)",
                 params![p.account, p.name, data, delta],
             )
             .map_err(err)?;
+        tx.commit().map_err(err)?;
         Ok((p.account, true))
     }
     pub fn report(&self, account: &str, config: Option<Config>) -> Result<Report> {
-        let p: Profile =
+        let mut p: Profile =
             serde_json::from_str(&self.latest(account)?.ok_or("账号不存在")?).map_err(err)?;
+        let book = self.book(account)?;
+        book.apply(&mut p);
         let key = format!("config:{account}");
         let cfg = match config {
             Some(c) => {
@@ -157,17 +216,17 @@ impl Store {
                 .unwrap_or_default(),
         };
         cfg.validate()?;
-        let marks = serde_json::from_str(
+        let marks: Vec<String> = serde_json::from_str(
             &self
                 .get(&format!("marks:{account}"))?
                 .unwrap_or("[]".into()),
         )
         .map_err(err)?;
-        let items = p
+        let items: Vec<Row> = p
             .items
             .into_iter()
             .map(|gear| Row {
-                decision: cfg.evaluate(&gear),
+                decision: book.evaluate(&cfg, &gear),
                 gear,
             })
             .collect();
@@ -190,6 +249,7 @@ impl Store {
             });
         }
         Ok(Report {
+            review: book.view(&cfg, &items, &marks),
             items,
             history,
             config: cfg,

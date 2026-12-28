@@ -19,6 +19,8 @@ pub struct Gear {
     pub slot: i64,
     pub stars: i64,
     pub quality: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ancient: bool,
     pub level: i64,
     pub main: i64,
     pub value: f64,
@@ -229,6 +231,7 @@ impl Context {
             slot,
             stars,
             quality,
+            ancient: !art && (n("class") == 16 || (11..=15).contains(&rank)),
             level,
             main,
             value,
@@ -300,4 +303,49 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
         name,
         items: items.into_values().collect(),
     })
+}
+
+/// Parse a rune from a local event with the same rules as a full profile.
+/// An event cannot clear a protection or supply a missing account-wide list.
+pub(crate) fn event_rune(v: &Value, previous: Option<&Gear>) -> Result<Gear> {
+    let mut raw = v.clone();
+    if let Some(g) = previous {
+        let obj = raw.as_object_mut().ok_or("强化结果不是符文对象")?;
+        if !obj.contains_key("set_id") {
+            let key = (1..=25)
+                .find(|k| set(*k) == Some(g.group.as_str()))
+                .ok_or("未知套装")?;
+            obj.insert("set_id".into(), key.into());
+        }
+        obj.entry("slot_no").or_insert(g.slot.into());
+        obj.entry("class")
+            .or_insert((g.stars + if g.ancient { 10 } else { 0 }).into());
+        obj.entry("extra").or_insert(g.quality.into());
+        if let Some(innate) = g.innate {
+            obj.entry("prefix_eff").or_insert(serde_json::json!(innate));
+        }
+    }
+    let ctx = Context {
+        art: false,
+        locks: previous.map(|_| HashSet::new()),
+        arena: previous.map(|_| HashSet::new()),
+    };
+    let mut gear = ctx.parse(&raw, false)?;
+    if !(0..=15).contains(&gear.level) || gear.value <= 0. || gear.main <= 0 || gear.subs.len() > 4
+    {
+        return Err("强化结果缺少等级、主属性或副属性".into());
+    }
+    if let Some(old) = previous {
+        for reason in &old.protected {
+            if !gear.protected.contains(reason) {
+                gear.protected.push(reason.clone())
+            }
+        }
+        for reason in &old.warnings {
+            if !gear.warnings.contains(reason) {
+                gear.warnings.push(reason.clone())
+            }
+        }
+    }
+    Ok(gear)
 }
