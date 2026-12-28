@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "./button";
-import { Config, Row, Rule, ranks, tiers, label } from "./types";
+import { Config, Row, Rule, Cutoff, ranks, tiers, label } from "./types";
 
 export function Rules({
   current,
@@ -34,8 +34,8 @@ export function Rules({
     ),
   ];
   const select = (
-    r: Rule,
-    k: "quality" | "slot" | "main" | "sub",
+    r: Rule | Cutoff,
+    k: "quality" | "slot" | "main",
     name: string,
     opts: number[],
   ) => (
@@ -54,9 +54,7 @@ export function Rules({
             ? ranks[x]
             : k === "slot"
               ? x + "号位"
-              : (k === "sub" ? "副 · " : "主 · ") +
-                label(c, x) +
-                (x >= 100 && x < 200 ? " (神器)" : "")}
+              : "主 · " + label(c, x) + (x >= 100 && x < 200 ? " (神器)" : "")}
         </option>
       ))}
     </select>
@@ -173,7 +171,21 @@ export function Rules({
               101,
               102,
             ])}
-            {select(r, "sub", "不限副属性", codes)}
+            <select
+              aria-label="不限副属性"
+              value={r.sub}
+              onChange={(e) => {
+                r.sub = Number(e.target.value);
+                update();
+              }}
+            >
+              <option value={0}>不限副属性</option>
+              {codes.map((x) => (
+                <option key={x} value={x}>
+                  副 · {label(c, x)}
+                </option>
+              ))}
+            </select>
             {r.sub > 0 && (
               <label>
                 {" "}
@@ -213,6 +225,184 @@ export function Rules({
             >
               <Trash2 />
             </Button>
+          </div>
+        ))}
+      </section>
+      <section>
+        <div className="toolbar">
+          <h2 className="mr-auto">符文止损线</h2>
+          {c.cutoffs.length === 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                c.first_cutoff_only = false;
+                c.cutoffs = [
+                  { stat: 8, minima: [0, 12, 16, 18] },
+                  { stat: -1, minima: [0, 1, 2, 2] },
+                  { stat: -2, minima: [0, 2, 2, 3] },
+                ].map((v) => ({
+                  ...v,
+                  group: "",
+                  slot: 0,
+                  quality: 0,
+                  main: 0,
+                  raw: true,
+                }));
+                update();
+              }}
+            >
+              填入速度、满跳、连跳示例
+            </Button>
+          ) : (
+            <select
+              aria-label="止损线组合"
+              value={c.first_cutoff_only ? "first" : "any"}
+              onChange={(e) => {
+                c.first_cutoff_only = e.target.value === "first";
+                update();
+              }}
+            >
+              <option value="any">满足任一条件</option>
+              <option value="first">仅按首条适用条件</option>
+            </select>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              c.cutoffs.push({
+                group: "",
+                slot: 0,
+                quality: 0,
+                main: 0,
+                stat: 0,
+                raw: false,
+                minima: [0, 0, 0, 0],
+              });
+              update();
+            }}
+          >
+            <Plus />
+            添加止损线
+          </Button>
+        </div>
+        <p className="mt-2">
+          先执行保护、复核和自定义规则。按已到达的最高档判断，0 表示该档不设限。
+          {c.first_cutoff_only && c.cutoffs.length
+            ? "只判断第一条适用条件。"
+            : "只要满足一个适用条件就通过止损检查。"}
+          通过后仍按总分和潜力评估。确定不达标才建议出售，有疑问则复核。
+        </p>
+        {c.cutoffs.map((r, i) => (
+          <div key={i} className="border-t border-[#e3e9e6] mt-4 pt-4">
+            <div className="toolbar">
+              <b>#{i + 1}</b>
+              <select
+                aria-label="止损套装"
+                value={r.group}
+                onChange={(e) => {
+                  r.group = e.target.value;
+                  update();
+                }}
+              >
+                <option value="">全部套装</option>
+                {Array.from(
+                  new Set(
+                    [
+                      ...items
+                        .filter((g) => g.kind === "符文")
+                        .map((g) => g.group),
+                      r.group,
+                    ].filter(Boolean),
+                  ),
+                ).map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              {select(r, "slot", "不限位置", [1, 2, 3, 4, 5, 6])}
+              {select(r, "quality", "不限品质", [1, 2, 3, 4, 5])}
+              {select(
+                r,
+                "main",
+                "不限主属性",
+                codes.filter((x) => x < 100),
+              )}
+              <select
+                aria-label="止损依据"
+                value={r.stat}
+                onChange={(e) => {
+                  r.stat = +e.target.value;
+                  r.minima = [0, 0, 0, 0];
+                  update();
+                }}
+              >
+                <option value={0}>综合得分</option>
+                <option value={-1}>满跳次数</option>
+                <option value={-2}>最长单属性连跳</option>
+                {codes
+                  .filter((x) => x < 100)
+                  .map((x) => (
+                    <option key={x} value={x}>
+                      副 · {label(c, x)}
+                    </option>
+                  ))}
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label="删除止损线"
+                onClick={() => {
+                  c.cutoffs.splice(i, 1);
+                  update();
+                }}
+              >
+                <Trash2 />
+              </Button>
+            </div>
+            <div className="toolbar mt-3">
+              {r.minima.map((n, j) => (
+                <label key={j}>
+                  +{3 * (j + 1)} 档 ≥{" "}
+                  <input
+                    type="number"
+                    min={0}
+                    max={r.stat < 0 ? 4 : 10000}
+                    step={r.stat < 0 ? 1 : "any"}
+                    value={n}
+                    onChange={(e) => {
+                      r.minima[j] = +e.target.value;
+                      update();
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            {r.stat < 0 && (
+              <small className="mt-2">
+                只计强化已有副属性，稀有最多 2 次，英雄 3 次，传说 4
+                次。满跳统计所有属性达到单跳上限的次数。连跳统计同一属性连续命中的最长次数。范围跨过止损线时转为复核。
+              </small>
+            )}
+            {r.stat > 0 && (
+              <div className="toolbar mt-2">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={r.raw}
+                    onChange={(e) => {
+                      r.raw = e.target.checked;
+                      update();
+                    }}
+                  />{" "}
+                  排除研磨值
+                </label>
+                <small>
+                  缺少该词条按 0
+                  计。与主属性、固有属性冲突或位置不允许时跳过本条。
+                </small>
+              </div>
+            )}
           </div>
         ))}
       </section>

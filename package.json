@@ -1,10 +1,11 @@
 {
   "name": "autosw",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --test tests/*.test.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri"
   },

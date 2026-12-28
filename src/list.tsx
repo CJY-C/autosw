@@ -1,3 +1,4 @@
+import { RollPanel, rollSummary } from "./rolls";
 import { eligible } from "./automation";
 import { useState } from "react";
 import {
@@ -66,7 +67,8 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
         {g.reasons.map((r, i) => (
           <p key={i}>• {r}</p>
         ))}
-        <h2 className="mt-8">得分明细</h2>
+        <RollPanel g={g} c={c} />
+        <h2 className="mt-6">得分明细</h2>
         {g.subs.map((s, i) => {
           const m = c.metrics[s.code];
           return (
@@ -109,6 +111,7 @@ export function Items({
     [action, choose] = useState(initial),
     [sort, order] = useState("高分优先"),
     [marked, only] = useState(false),
+    [rollFilter, setRollFilter] = useState(""),
     [pageNo, go] = useState(0);
   const [selected, check] = useState<string[]>([]),
     [focus, show] = useState("");
@@ -130,6 +133,15 @@ export function Items({
   const rows = base.filter(
     (g) =>
       (!marked || marks.has(g.id)) &&
+      (!rollFilter ||
+        (!!g.rolls &&
+          (rollFilter === "full"
+            ? g.rolls.maxed[0] > 0
+            : rollFilter === "none"
+              ? g.rolls.hits > 0 && g.rolls.maxed[1] === 0
+              : rollFilter === "spread"
+                ? g.rolls.hits >= 2 && g.rolls.chain[1] === 1
+                : g.rolls.chain[0] >= +rollFilter))) &&
       (!group || g.group === group) &&
       (!action || g.action === action) &&
       (!q ||
@@ -145,11 +157,17 @@ export function Items({
           .includes(q.trim())),
   );
   const by = (g: Row) =>
-    sort === "强化等级"
-      ? g.level
-      : sort === "潜力优先"
-        ? (g.potential ?? -1)
-        : (g.score ?? -1);
+    sort === "满跳优先"
+      ? (g.rolls?.maxed[0] ?? -1)
+      : sort === "连跳优先"
+        ? (g.rolls?.chain[0] ?? -1)
+        : sort === "速度优先"
+          ? (g.subs.find((s) => s.code === 8)?.base ?? -1)
+          : sort === "强化等级"
+            ? g.level
+            : sort === "潜力优先"
+              ? (g.potential ?? -1)
+              : (g.score ?? -1);
   rows.sort((a, b) => (by(b) - by(a)) * (sort === "低分优先" ? -1 : 1));
   const max = Math.max(0, Math.ceil(rows.length / 40) - 1),
     idx = Math.min(max, pageNo),
@@ -190,10 +208,31 @@ export function Items({
           </select>
         )}
         <select value={sort} onChange={(e) => order(e.target.value)}>
-          {["高分优先", "低分优先", "强化等级", "潜力优先"].map((x) => (
+          {[
+            "高分优先",
+            "低分优先",
+            "强化等级",
+            "潜力优先",
+            ...(page === 2 ? [] : ["满跳优先", "连跳优先", "速度优先"]),
+          ].map((x) => (
             <option key={x}>{x}</option>
           ))}
         </select>
+        {page !== 2 && (
+          <select
+            aria-label="筛选强化表现"
+            value={rollFilter}
+            onChange={(e) => setRollFilter(e.target.value)}
+          >
+            <option value="">全部强化表现</option>
+            <option value="full">至少 1 次满跳</option>
+            <option value="none">确定无满跳</option>
+            <option value="2">至少 2 连跳</option>
+            <option value="3">至少 3 连跳</option>
+            <option value="4">4 连跳</option>
+            <option value="spread">多跳但没有连跳</option>
+          </select>
+        )}
         <Button
           variant={marked ? "default" : "outline"}
           onClick={() => {
@@ -290,7 +329,12 @@ export function Items({
               <td>
                 {label(c, g.main)} +{g.value}
               </td>
-              <td className="max-w-72 text-xs text-[#64746d]">{desc(g, c)}</td>
+              <td className="max-w-72 text-xs text-[#64746d]">
+                {desc(g, c)}
+                {g.rolls && (
+                  <small className="hit-note">{rollSummary(g, c)}</small>
+                )}
+              </td>
               <td>
                 <b>{fmt(g.score)}</b>
               </td>

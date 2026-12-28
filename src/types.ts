@@ -1,7 +1,30 @@
 export type Account = { account: string; name: string; time: number };
+export type Bounds = [number, number];
+export type Rolls = {
+  hits: number;
+  remaining: number;
+  reveals: number;
+  maxed: Bounds;
+  chain: Bounds;
+  lines: {
+    code: number;
+    hits: Bounds;
+    maxed: Bounds;
+    chain: Bounds;
+    cap: number;
+    ceiling: number;
+  }[];
+  order: (number | null)[];
+  gains: (number | null)[];
+};
+export const interval = ([a, b]: Bounds) => (a === b ? String(a) : a + "–" + b);
 export type Row = {
+  rolls: Rolls | null;
+  ancient?: boolean;
   id: string;
   kind: string;
+  protected: string[];
+  warnings: string[];
   group: string;
   slot: number;
   stars: number;
@@ -29,7 +52,35 @@ export type Rule = {
   min: number;
   level: number | null;
 };
+export type Cutoff = {
+  group: string;
+  slot: number;
+  quality: number;
+  main: number;
+  stat: number;
+  raw: boolean;
+  minima: number[];
+};
+export type ResultEntry = {
+  id: string;
+  position: number | null;
+  before: Row | null;
+  after: Row | null;
+  sold: boolean;
+  issue: string | null;
+};
+export type Batch = {
+  number: number;
+  time: number;
+  source: string;
+  goal: number | null;
+  open: boolean;
+  unexpected: boolean;
+  entries: ResultEntry[];
+};
 export type Config = {
+  cutoffs: Cutoff[];
+  first_cutoff_only: boolean;
   tier: number;
   metrics: Record<
     number,
@@ -38,6 +89,7 @@ export type Config = {
   rules: Rule[];
 };
 export type Report = {
+  review: { revision: number; live: number; sessions: Batch[] };
   items: Row[];
   config: Config;
   marks: string[];
@@ -84,6 +136,10 @@ export function csv(rows: Row[], c: Config) {
       "副属性",
       "评分",
       "潜力",
+      "已强化副属性次数",
+      "满跳次数",
+      "最长连跳",
+      "副属性强化明细（不含研磨）",
       "建议",
       "理由",
     ],
@@ -97,6 +153,23 @@ export function csv(rows: Row[], c: Config) {
       desc(g, c),
       fmt(g.score),
       fmt(g.potential),
+      g.rolls?.hits ?? "",
+      g.rolls ? interval(g.rolls.maxed) : "",
+      g.rolls ? interval(g.rolls.chain) : "",
+      g.rolls?.lines
+        .map(
+          (s) =>
+            label(c, s.code) +
+            " 命中 " +
+            interval(s.hits) +
+            " 满跳 " +
+            interval(s.maxed) +
+            " 连跳 " +
+            interval(s.chain) +
+            " 可达 " +
+            s.ceiling,
+        )
+        .join(" / ") ?? "",
       g.action,
       g.reasons.join("，"),
     ]),

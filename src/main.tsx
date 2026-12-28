@@ -19,7 +19,10 @@ import {
   ShieldCheck,
   FolderSync,
   ScanSearch,
+  Grid2X2Check,
 } from "lucide-react";
+import { ReviewPage } from "./review";
+import { summary } from "./batch";
 import { Automation } from "./automation";
 import { Button } from "./button";
 import { Report, Status, Config, Row, tiers, stamp, actions } from "./types";
@@ -35,6 +38,7 @@ const pages = [
   "规则配置",
   "历史记录",
   "自动化",
+  "批量复评",
 ];
 const icons = [
   LayoutDashboard,
@@ -45,6 +49,7 @@ const icons = [
   Settings2,
   History,
   ScanSearch,
+  Grid2X2Check,
 ];
 function Overview({
   r,
@@ -56,6 +61,7 @@ function Overview({
   const counts = (items: Row[]) =>
     actions.map((a) => items.filter((g) => g.action === a).length);
   const n = counts(r.items);
+  const b = r.review.sessions[0];
   return (
     <>
       <div className="hero">
@@ -115,6 +121,24 @@ function Overview({
       </div>
       <section>
         <h2>待处理</h2>
+        <button className="task" onClick={() => go(8)}>
+          <Grid2X2Check />
+          <b>批量复评</b>
+          <p>
+            {b
+              ? "第 " +
+                b.number +
+                " 批 · 收到 " +
+                summary(b).count +
+                "/" +
+                b.entries.length
+              : "按游戏格位选批，等强化后看满跳、连跳与出售建议"}
+          </p>
+          <strong className="ml-auto">
+            {b ? "建议出售 " + summary(b).sell + " 枚" : "全仓选批"}
+          </strong>
+          <ArrowRight />
+        </button>
         {[1, 2, 4].map((i, j) => {
           const Icon = [TrendingUp, Coins, ShieldCheck][j];
           return (
@@ -204,7 +228,7 @@ function App() {
         path: p,
       });
       await refresh(id);
-      tell(changed ? "导入完成，已更新仓库" : "与最新快照相同，已跳过");
+      tell(changed ? "导入完成，已更新仓库" : "已跳过重复、较旧或无关的数据");
     });
   }
   function folder(stop = false) {
@@ -217,19 +241,40 @@ function App() {
     });
   }
   useEffect(() => {
+    // One live upgrade may produce both a native event and the batch
+    // plugin file. Coalesce bursts without delaying a continuous stream.
+    let timer: number | undefined;
+    let dirty = false;
+    let updating = false;
+    let alive = true;
+    function schedule() {
+      dirty = true;
+      if (!alive || timer !== undefined || updating) return;
+      timer = window.setTimeout(async () => {
+        timer = undefined;
+        dirty = false;
+        updating = true;
+        const ok = await refresh();
+        updating = false;
+        if (alive && ok) tell("监控目录已更新");
+        if (dirty) schedule();
+      }, 160);
+    }
     const un = [
-      listen("refresh", () => {
-        void refresh();
-        tell("监控目录有新数据，已刷新账号列表");
-      }),
+      listen("refresh", schedule),
       listen<string>("import-error", (e) => fail(e.payload)),
       getCurrentWebview().onDragDropEvent((e) => {
         if (e.payload.type === "drop") void load(e.payload.paths[0]);
       }),
     ];
     void refresh();
-    return () => un.forEach((p) => p.then((f) => f()));
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      un.forEach((p) => p.then((f) => f()));
+    };
   }, []);
+  const batch = report?.review.sessions[0];
   const acc = state?.[0].find((a) => a.account === account);
   const buttons = (
     <>
@@ -270,7 +315,8 @@ function App() {
           )}
         </select>
         <small>仓库分析</small>
-        {pages.map((name, i) => {
+        {[0, 1, 2, 3, 8, 4, 5, 6, 7].map((i) => {
+          const name = pages[i];
           const Icon = icons[i];
           return (
             <button
@@ -281,6 +327,9 @@ function App() {
             >
               <Icon />
               {name}
+              {i === 8 && report?.review.sessions[0]?.open && (
+                <span className="ml-auto text-xs">等待中</span>
+              )}
             </button>
           );
         })}
@@ -288,7 +337,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "正在监控" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.3.0</footer>
+        <footer>本地存储　·　v0.4.0</footer>
       </aside>
       <main>
         <div className="containerMain">
@@ -301,7 +350,14 @@ function App() {
           </header>
           {(error || notice) && (
             <div className={"alert " + (error ? "error" : "")}>
-              {error || notice}
+              <span>{error || notice}</span>
+              {!error && page !== 8 && batch && (
+                <button className="toolbar" onClick={() => go(8)}>
+                  复评第 {batch.number} 批 · {summary(batch).count}/
+                  {batch.entries.length} · 建议出售 {summary(batch).sell} 枚{" "}
+                  <ArrowRight />
+                </button>
+              )}
               <button
                 onClick={() => {
                   fail("");
@@ -353,6 +409,16 @@ function App() {
               cuts={state[4]}
               items={report.items}
               apply={(c) => refresh(account, c)}
+            />
+          ) : page === 8 ? (
+            <ReviewPage
+              key={account}
+              account={account}
+              r={report}
+              monitoring={state[2]}
+              folder={state[1]}
+              refresh={() => refresh()}
+              rules={() => go(5)}
             />
           ) : page === 7 ? (
             <Automation

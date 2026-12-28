@@ -305,7 +305,7 @@ td small {
   z-index: 20;
 }
 article {
-  width: 435px;
+  width: min(510px, 100%);
   margin-left: auto;
   height: 100vh;
   overflow: auto;
@@ -369,4 +369,58 @@ details {
   .legend {
     font-size: 12px;
   }
+}
+.roll-panel {
+  margin-top: 16px;
+}
+.roll-head,
+.roll-trace {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+}
+.roll-head strong {
+  color: #13634e;
+  font-size: 17px;
+}
+.roll-trace {
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.roll-trace span {
+  padding: 3px 6px;
+  background: #f1f5f2;
+  border-radius: 6px;
+}
+.roll-trace i {
+  font-style: normal;
+  opacity: 0.7;
+}
+.roll-trace .full {
+  background: #dcf4e8;
+  color: #11583e;
+}
+.roll-panel td,
+.roll-panel th {
+  padding: 7px 5px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.roll-panel th:first-child,
+.roll-panel td:first-child {
+  text-align: left;
+}
+.roll-panel small {
+  font-size: 12px;
+}
+.roll-panel > small {
+  margin-top: 9px;
+}
+.strong-hit,
+.hit-note {
+  color: #13634e;
+  font-weight: 600;
 }
