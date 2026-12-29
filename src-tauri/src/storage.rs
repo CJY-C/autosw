@@ -1,6 +1,6 @@
 use crate::{
     gear::{parse, Gear, Profile},
-    review::{self, Review},
+    review::{self, Book, Review},
     score::{Config, Decision},
     sync::{Kind, Receipt},
     Result,
@@ -40,6 +40,23 @@ pub struct Report {
     pub history: Vec<Change>,
     pub config: Config,
     pub marks: Vec<String>,
+}
+
+#[derive(Default, Serialize)]
+pub struct RuneTotals {
+    pub upgrade: usize,
+    pub finish: usize,
+    pub keep: usize,
+    pub sell: usize,
+    pub check: usize,
+    pub excluded: usize,
+}
+
+#[derive(Serialize)]
+pub struct RulePreview {
+    pub revision: u64,
+    pub basic: RuneTotals,
+    pub high: RuneTotals,
 }
 
 impl Store {
@@ -224,11 +241,53 @@ impl Store {
         tx.commit().map_err(err)?;
         Ok((p.account, true))
     }
-    pub fn report(&self, account: &str, config: Option<Config>) -> Result<Report> {
+    fn inventory(&self, account: &str) -> Result<(Profile, Book, Vec<String>)> {
         let mut p: Profile =
             serde_json::from_str(&self.latest(account)?.ok_or("账号不存在")?).map_err(err)?;
         let book = self.book(account)?;
         book.apply(&mut p);
+        let marks = serde_json::from_str(
+            &self
+                .get(&format!("marks:{account}"))?
+                .unwrap_or("[]".into()),
+        )
+        .map_err(err)?;
+        Ok((p, book, marks))
+    }
+    /// Apply both modes to the exact same live inventory and roll history.
+    /// Previewing unsaved thresholds must not mutate the account or its batch.
+    pub fn preview_rules(&self, account: &str, mut config: Config) -> Result<RulePreview> {
+        config.validate()?;
+        let (p, book, marks) = self.inventory(account)?;
+        let marks: std::collections::HashSet<_> = marks.into_iter().collect();
+        let mut totals = |enabled| {
+            config.high_standard.enabled = enabled;
+            let mut out = RuneTotals::default();
+            for g in p.items.iter().filter(|g| g.kind == "符文") {
+                if marks.contains(&g.id) {
+                    out.excluded += 1;
+                    continue;
+                }
+                let d = book.evaluate(&config, g);
+                match d.action.as_str() {
+                    "强化" if d.target == Some(15) => out.finish += 1,
+                    "强化" => out.upgrade += 1,
+                    "保留" => out.keep += 1,
+                    "出售" => out.sell += 1,
+                    "复核" => out.check += 1,
+                    _ => out.excluded += 1,
+                }
+            }
+            out
+        };
+        Ok(RulePreview {
+            revision: book.revision(),
+            basic: totals(false),
+            high: totals(true),
+        })
+    }
+    pub fn report(&self, account: &str, config: Option<Config>) -> Result<Report> {
+        let (p, book, marks) = self.inventory(account)?;
         let key = format!("config:{account}");
         let cfg = match config {
             Some(c) => {
@@ -244,12 +303,6 @@ impl Store {
                 .unwrap_or_default(),
         };
         cfg.validate()?;
-        let marks: Vec<String> = serde_json::from_str(
-            &self
-                .get(&format!("marks:{account}"))?
-                .unwrap_or("[]".into()),
-        )
-        .map_err(err)?;
         let items: Vec<Row> = p
             .items
             .into_iter()

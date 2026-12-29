@@ -10,6 +10,7 @@ import { Button } from "../button";
 import { Report, Row, ranks } from "../types";
 import {
   candidate,
+  goals,
   displayKey,
   Filter,
   StatRange,
@@ -47,7 +48,6 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
     () => warehouse(r.items, f, order, swaps),
     [r.items, f, order, swaps],
   );
-  const goals = [3, 6, 9, 12];
   const counts = goals.map(
     (n) => cells.filter(({ g }) => candidate(g, n, marks)).length,
   );
@@ -327,7 +327,9 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
           </Button>
         </div>
         <p className="mt-2">
-          金色为建议强化到本档。点格勾选或取消，也可手选其他未受保护的符文。只记录批次，需在游戏内自行强化。
+          {c.high_standard.enabled ? "高标准" : "基础评分"} ·
+          金色为建议强化到本档。点格勾选或取消，需在游戏内自行强化。
+          {goal === 15 && " +12 之后只提升主属性。"}
         </p>
         {open && (
           <p className="caution">上批仍在等待，结束后才能建立新批次。</p>
@@ -491,7 +493,12 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
                 </b>
                 <small>{displayKey(g, order, c)}</small>
                 <small>
-                  {ranks[g.quality]} · {marks.has(g.id) ? "已标记" : g.action}
+                  <i className="wide-only not-italic">{ranks[g.quality]} · </i>
+                  {marks.has(g.id)
+                    ? "已标记"
+                    : g.action === "强化"
+                      ? "强化+" + g.target
+                      : g.action}
                 </small>
               </button>
             );

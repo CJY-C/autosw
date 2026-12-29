@@ -2,14 +2,19 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "./button";
 import { Config, Row, Rule, Cutoff, ranks, tiers, label } from "./types";
+import { RuneStandard } from "./standard";
 
 export function Rules({
+  account,
+  revision,
   current,
   defaults,
   cuts,
   items,
   apply,
 }: {
+  account: string;
+  revision: number;
   current: Config;
   defaults: Config;
   cuts: number[][];
@@ -84,8 +89,18 @@ export function Rules({
         </Button>
         <Button disabled={busy}>保存并重新评分</Button>
       </div>
+      <RuneStandard
+        account={account}
+        revision={revision}
+        c={c}
+        update={update}
+        defaults={defaults}
+      />
       <section>
-        <h2>筛选强度</h2>
+        <h2>基础评分线</h2>
+        <p>
+          符文须能达到本档评分线。开启高标准后，还要满足上方至少一项。神器仍按本档评分。
+        </p>
         <div className="grid grid-cols-5 gap-3 mt-4">
           {tiers.map((t, i) => (
             <button
@@ -133,6 +148,8 @@ export function Rules({
         </div>
         <p>
           先排除受保护和待复核装备。每条规则内须同时满足所有条件，按顺序采用首条适用规则。
+          自定义「保留」让未满级符文继续强化，升至 +15
+          才显示保留。自定义规则优先于止损线和高标准。
         </p>
         {c.rules.map((r, i) => (
           <div className="toolbar border-t border-[#e3e9e6] pt-3 mt-3" key={i}>
@@ -211,7 +228,9 @@ export function Rules({
               }}
             >
               {["保留", "忽略", "强化", "出售"].map((a) => (
-                <option key={a}>{a}</option>
+                <option key={a} value={a}>
+                  {a === "保留" ? "强化至 +15 并保留" : a}
+                </option>
               ))}
             </select>
             <Button
@@ -288,11 +307,12 @@ export function Rules({
           </Button>
         </div>
         <p className="mt-2">
-          先执行保护、复核和自定义规则。按已到达的最高档判断，0 表示该档不设限。
+          先执行保护、复核和自定义规则。按已到达的最高档判断，+12 的门槛沿用到
+          +15，0 表示该档不设限。
           {c.first_cutoff_only && c.cutoffs.length
             ? "只判断第一条适用条件。"
             : "只要满足一个适用条件就通过止损检查。"}
-          通过后仍按总分和潜力评估。确定不达标才建议出售，有疑问则复核。
+          通过后仍按评分线及启用的高标准评估。确定不达标才建议出售，有疑问则复核。
         </p>
         {c.cutoffs.map((r, i) => (
           <div key={i} className="border-t border-[#e3e9e6] mt-4 pt-4">

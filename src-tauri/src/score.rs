@@ -1,10 +1,13 @@
 use crate::{
-    gear::Gear,
+    gear::{main_stat, next_target, Gear},
     rolls::{self, Rolls},
     Result,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod high;
+pub use high::HighStandard;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Metric {
@@ -40,6 +43,8 @@ pub struct Cutoff {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
+    #[serde(default)]
+    pub high_standard: HighStandard,
     #[serde(default)]
     pub cutoffs: Vec<Cutoff>,
     #[serde(default)]
@@ -117,6 +122,7 @@ impl Default for Config {
             }
         }
         Self {
+            high_standard: HighStandard::default(),
             tier: 2,
             metrics,
             rules: vec![],
@@ -128,6 +134,7 @@ impl Default for Config {
 #[derive(Serialize)]
 pub struct Decision {
     pub rolls: Option<Rolls>,
+    pub effective_pct: Option<f64>,
     pub action: String,
     pub reasons: Vec<String>,
     pub score: Option<f64>,
@@ -162,6 +169,7 @@ impl Config {
         {
             return Err("请检查档位、平均值、上限及权重".into());
         }
+        self.high_standard.validate(self)?;
         for r in &self.cutoffs {
             let known = |k: i64| k == 0 || (k < 100 && self.metrics.contains_key(&k));
             if !(known(r.stat) || matches!(r.stat, -2 | -1))
@@ -197,10 +205,11 @@ impl Config {
         score: Option<f64>,
         rolls: Option<&Rolls>,
     ) -> Option<(&'static str, String)> {
-        if g.kind != "符文" || !(3..=12).contains(&g.level) {
+        if g.kind != "符文" || !(3..=15).contains(&g.level) {
             return None;
         }
-        let stage = (g.level / 3) as usize;
+        // The +12 substat check remains in force at +13, +14 and +15.
+        let stage = (g.level.min(12) / 3) as usize;
         let mut failed = Vec::new();
         let mut uncertain = false;
         let rules = self.cutoffs.iter().enumerate().filter(|(_, r)| {
@@ -325,11 +334,25 @@ impl Config {
         if score.is_none() {
             reasons.push("副属性无法计分".into())
         }
-        let target = (!art && (0..12).contains(&g.level)).then(|| (g.level / 3 + 1) * 3);
-        let potential = target.and_then(|_| score.map(|n| self.ceiling(g, n)));
+        if !art
+            && g.stars == 6
+            && g.level == 15
+            && main_stat(g.main, 15) != Some(g.value)
+            && reasons.is_empty()
+        {
+            reasons.push("主属性与六星 +15 数值不符".into());
+        }
+        let target = if art { None } else { next_target(g.level) };
+        let potential = target
+            .filter(|&t| t <= 12)
+            .and_then(|_| score.map(|n| self.ceiling(g, n)));
+        let effective_pct = rolls
+            .as_ref()
+            .map(|r| self.high_standard.efficiency(self, g, r));
         if !art && rolls.is_none() && reasons.is_empty() {
             reasons.push("副属性与可用强化档位不符，无法还原跳数".into())
         }
+        let pass = if target.is_some() { "强化" } else { "保留" };
         let action = if !g.protected.is_empty() {
             "保护"
         } else if !reasons.is_empty() {
@@ -340,32 +363,49 @@ impl Config {
             .enumerate()
             .find(|(_, r)| r.matches(g) && (r.action != "强化" || target.is_some()))
         {
-            reasons.push(format!("命中自定义规则 #{}", index + 1));
-            rule.action.as_str()
+            // Existing keep rules exempt a rune from sale at any level.
+            // Only finished runes receive a keep verdict.
+            let outcome = match rule.action.as_str() {
+                "保留" => pass,
+                other => other,
+            };
+            reasons.push(format!("命中自定义规则 #{} · {outcome}", index + 1));
+            outcome
         } else if let Some((action, reason)) = self.below_cutoff(g, score, rolls.as_ref()) {
             reasons.push(reason);
             action
-        } else if score.is_some_and(|s| s + 1e-9 >= cut) {
-            reasons.push("当前得分达到保留线".into());
-            "保留"
-        } else if potential.is_some_and(|s| s + 1e-9 >= cut) {
-            reasons.push("仍有达标潜力，强化后重新评估".into());
-            "强化"
-        } else {
+        } else if potential.or(score).is_none_or(|s| s + 1e-9 < cut) {
             reasons.push(match potential {
-                Some(n) => format!("至 +12 最高约 {n:.2} 分，低于保留线 {cut}"),
-                None => format!("副属性已定型，得分未达保留线 {cut}"),
+                Some(n) => format!("至 +12 最高约 {n:.2} 分，低于评分线 {cut}"),
+                None => format!("副属性已定型，得分未达评分线 {cut}"),
             });
             "出售"
+        } else if let (true, Some(r), Some(pct)) =
+            (self.high_standard.enabled, &rolls, effective_pct)
+        {
+            self.high_standard
+                .check(self, g, r, pct, &mut reasons)
+                .unwrap_or(pass)
+        } else {
+            reasons.push(if score.is_some_and(|s| s + 1e-9 >= cut) {
+                "当前得分达到评分线".into()
+            } else {
+                "仍有达标潜力，强化后重新评估".into()
+            });
+            pass
         };
+        if action == "强化" && target == Some(15) {
+            reasons.push("副属性已定型，升至 +15 只提升主属性".into());
+        }
         Decision {
             rolls,
+            effective_pct,
             action: action.into(),
             reasons,
             score,
             parts,
             potential,
-            target,
+            target: target.filter(|_| action == "强化"),
             cut,
         }
     }

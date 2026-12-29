@@ -69,7 +69,10 @@ function Overview({
           <div className="eyebrow">仓库装备总数</div>
           <strong>{r.items.length.toLocaleString()}</strong> 件
           <div className="flex gap-6 mt-4">
-            <span>筛选强度 · {tiers[r.config.tier]}</span>
+            <span>
+              符文{r.config.high_standard.enabled ? "高标准" : "基础评分"} ·{" "}
+              {tiers[r.config.tier]}档
+            </span>
             <button className="flex items-center gap-2" onClick={() => go(5)}>
               调整规则 <ArrowRight />
             </button>
@@ -152,8 +155,8 @@ function Overview({
               <p>
                 {
                   [
-                    "查看下一阶段和潜力上限",
-                    "逐件核对低于保留线的装备",
+                    "查看下一档，合格符文跟踪到 +15",
+                    "逐件核对未通过筛选的装备",
                     "检查未知属性和缺失的保护信息",
                   ][j]
                 }
@@ -337,7 +340,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "目录监听中" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.5.0</footer>
+        <footer>本地存储　·　v0.6.0</footer>
       </aside>
       <main>
         <div className="containerMain">
@@ -406,6 +409,8 @@ function App() {
           ) : page === 5 ? (
             <Rules
               key={account}
+              account={account}
+              revision={report.review.revision}
               current={report.config}
               defaults={state[3]}
               cuts={state[4]}

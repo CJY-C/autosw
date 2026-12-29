@@ -14,9 +14,11 @@ import {
 } from "../types";
 import {
   changes,
+  batchStage,
   carryOptions,
   displayKey,
   location,
+  goals,
   Order,
   orderResults,
   ready,
@@ -73,29 +75,30 @@ export function Results({
       : { ...order, key: "sequence" as const };
   const sorted = orderResults(b, effective, manual);
   const { goal, options, picks } = carryOptions(b, sorted, overrides);
-  const retained = new Set(
+  const added = new Set(
     picks
       .filter((p) => verdict(sorted[p.position - 1].entry) === "出售")
       .map((p) => p.id),
   );
-  // A deliberate keep must disappear from every positional sale hint.
+  // A manual upgrade must disappear from every positional sale hint.
   // The user's rules and the saved evaluation stay unchanged.
   const cells = sorted.map((cell) => {
     const { entry } = cell;
-    if (!retained.has(entry.id) || !entry.after) return cell;
+    if (!added.has(entry.id) || !entry.after) return cell;
     return {
       ...cell,
       entry: {
         ...entry,
         after: {
           ...entry.after,
-          action: "保留",
-          reasons: ["本批手动保留，原建议出售", ...entry.after.reasons],
+          action: "强化",
+          target: goal,
+          reasons: ["本批手动改为强化，原建议出售", ...entry.after.reasons],
         },
       },
     };
   });
-  const stage = b.goal ?? (goal ? goal - 3 : b.entries[0]?.after?.level);
+  const stage = batchStage(b);
   const complete = latest && !b.open && total <= 30 && !b.unexpected;
   const list = cells.map((x) => x.entry.id);
   const sales = cells.filter(({ entry }) => verdict(entry) === "出售");
@@ -161,17 +164,31 @@ export function Results({
     }
     grab("");
   }
-  const counts = actions.map(
-    (action) => cells.filter((x) => verdict(x.entry) === action).length,
-  );
+  const counts = ["出售", "强化", "保留", "复核", "保护", "忽略", "已售出"]
+    .map((action) => ({
+      action,
+      count: cells.filter((x) => verdict(x.entry) === action).length,
+    }))
+    .filter(
+      ({ action, count }) =>
+        count ||
+        action === "出售" ||
+        action === "复核" ||
+        action === (stage === 15 ? "保留" : "强化"),
+    );
   const columns = 5;
   return (
-    <section className="stage-results">
+    <section
+      className={
+        "stage-results" + (total > 20 && total <= 30 ? " large-batch" : "")
+      }
+    >
       <div className="toolbar">
         <h2>
-          第 {b.number} 批 {b.goal ? "· +" + b.goal : ""}
+          第 {b.number} 批 {stage ? "· +" + stage : ""}
         </h2>
         <p className="mr-auto">
+          {c.high_standard.enabled ? "高标准" : "基础评分"} ·{" "}
           <span className="wide-only">{stamp(b.time)} · </span>
           {b.previous ? "接第 " + b.previous + " 批 · " : ""}
           {estimated ? "屏读 " + estimated + " 枚待核实" : b.source}
@@ -181,18 +198,18 @@ export function Results({
             结束等待
           </Button>
         )}
-        {complete && (!goal || !options.length) && (
+        {complete && (!goal || !picks.length) && !adjusting && (
           <Button variant="outline" onClick={selectBatch}>
             选下一批
           </Button>
         )}
       </div>
-      {latest && !!stage && [3, 6, 9, 12].includes(stage) && (
+      {latest && !!stage && goals.includes(stage) && (
         <div className="stage-strip" aria-label="当前强化档位">
-          {[3, 6, 9, 12].map((n) => (
+          {goals.map((n) => (
             <span key={n} className={n === stage ? "now" : ""}>
               +{n}
-              {n === stage && (b.open ? " 等待" : n === 12 ? " 终档" : " 复评")}
+              {n === stage && (b.open ? " 等待" : n === 15 ? " 终档" : " 复评")}
             </span>
           ))}
         </div>
@@ -204,10 +221,18 @@ export function Results({
             {count} / {total}
           </strong>
         </div>
-        {["出售", "强化", "保留", "复核"].map((k, i) => (
-          <div className={cls(k)} key={k}>
-            <small>{["建议出售", "继续强化", "建议保留", "需复核"][i]}</small>
-            <strong>{counts[actions.indexOf(k)]}</strong>
+        {counts.map(({ action, count }) => (
+          <div className={cls(action)} key={action}>
+            <small>
+              {action === "强化" && goal
+                ? "强化 +" + goal
+                : action === "保留"
+                  ? "+15 保留"
+                  : action === "出售"
+                    ? "建议出售"
+                    : action}
+            </small>
+            <strong>{count}</strong>
           </div>
         ))}
       </div>
@@ -220,7 +245,7 @@ export function Results({
         <div className="stage-next">
           <div className="toolbar">
             <b className="mr-auto">
-              留下 {picks.length} / {total} 枚
+              选入 {picks.length} / {total} 枚
             </b>
             <Button
               variant="outline"
@@ -243,24 +268,27 @@ export function Results({
             {adjusting ? (
               "点格子调整是否带入下一档。灰色格不可选。"
             ) : (
-              <span className="wide-only">
-                默认带入保留和强化。请在游戏中处理出售，再跟踪下一档。
+              <span className={goal === 15 && total <= 20 ? "" : "wide-only"}>
+                {goal === 15
+                  ? "+12 副属性已定型。升 +15 只提升主属性。"
+                  : "默认带入建议强化的符文。请在游戏中处理出售，再跟踪下一档。"}
               </span>
             )}
-            {!!retained.size && (
+            {!!added.size && (
               <b className="caution">
                 {" "}
-                已手动保留 {retained.size} 枚，已从本批出售清单移除。
+                已手动改为强化 {added.size} 枚，已从本批出售清单移除。
               </b>
             )}
           </p>
         </div>
       )}
-      {complete && stage === 12 && (
-        <p className="my-2 wide-only">
-          已到 +12，副属性强化结束。按下方建议处理后可选下一批。
-        </p>
-      )}
+      {complete &&
+        stage === 15 &&
+        count > 0 &&
+        b.entries.every((e) => e.sold || e.after?.level === 15) && (
+          <p className="my-2">已到 +15。按下方建议处理后可选下一批。</p>
+        )}
       {total <= 30 && (
         <>
           {!b.open && (
@@ -318,8 +346,16 @@ export function Results({
                   <>
                     <b>建议出售</b>
                     {sales.map(({ entry, position }) => (
-                      <button onClick={() => show(entry.id)} key={entry.id}>
-                        #{position} · {location(position, columns)}
+                      <button
+                        onClick={() => show(entry.id)}
+                        key={entry.id}
+                        title={location(position, columns)}
+                      >
+                        #{position}
+                        <span className="sale-location">
+                          {" "}
+                          · {location(position, columns)}
+                        </span>
                       </button>
                     ))}
                   </>
@@ -380,12 +416,17 @@ export function Results({
                             : "序 " + position}
                     </b>
                     <strong>
-                      {retained.has(g.id)
-                        ? "手动留"
+                      {added.has(g.id)
+                        ? "手选"
                         : action === "等待" && b.goal
                           ? "待+" + b.goal
                           : action}
-                      {action === "强化" ? " +" + g.target : ""}
+                      {action === "强化" && (
+                        <i className={goal ? "same-target" : ""}>
+                          {" "}
+                          +{g.target}
+                        </i>
+                      )}
                     </strong>
                   </span>
                   <b>
@@ -462,7 +503,7 @@ export function Results({
           <tr>
             <th>格位 / 编号</th>
             <th>符文 / 主属性</th>
-            <th>副属性变化</th>
+            <th>属性变化</th>
             <th>得分</th>
             <th>当前建议</th>
           </tr>
@@ -507,7 +548,10 @@ export function Results({
                   {fmt(e.before?.score ?? null)} → {fmt(e.after?.score ?? null)}
                 </td>
                 <td>
-                  <b className={"badge " + cls(action)}>{action}</b>
+                  <b className={"badge " + cls(action)}>
+                    {action}
+                    {action === "强化" ? " +" + g.target : ""}
+                  </b>
                   <small>
                     {e.sold
                       ? "已售格保留"

@@ -36,6 +36,30 @@ pub struct Profile {
     pub items: Vec<Gear>,
 }
 
+// Six-star main stats grow linearly through +14, with a separate final value.
+// Keep these game values independent of editable substat scoring parameters.
+pub(crate) fn main_stat(code: i64, level: i64) -> Option<f64> {
+    let (base, gain, max) = match code {
+        1 => (360, 120, 2448),
+        3 | 5 => (22, 8, 160),
+        2 | 4 | 6 => (11, 3, 63),
+        8 => (7, 2, 42),
+        9 => (7, 3, 58),
+        10 => (11, 4, 80),
+        11 | 12 => (12, 3, 64),
+        _ => return None,
+    };
+    match level {
+        0..=14 => Some((base + level * gain) as f64),
+        15 => Some(max as f64),
+        _ => None,
+    }
+}
+
+pub(crate) fn next_target(level: i64) -> Option<i64> {
+    (0..15).contains(&level).then(|| (level / 3 + 1) * 3)
+}
+
 fn int(v: &Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_str()?.parse().ok())
 }

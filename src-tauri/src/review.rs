@@ -1,7 +1,7 @@
 //! Read-only batch review. Full SWEX exports are the baseline. Live events
 //! update a sparse, account-local overlay; they never replace a full profile.
 use crate::{
-    gear::{Gear, Profile},
+    gear::{main_stat, next_target, Gear, Profile},
     score::{Config, Decision},
     storage::{err, Row, Store},
     Result,
@@ -60,7 +60,7 @@ pub(crate) struct Book {
     pub(crate) baseline: u64,
     #[serde(default)]
     pub(crate) last_live: u64,
-    // At most four known pre-upgrade stages per present rune, even after
+    // At most five known pre-upgrade stages per present rune, even after
     // its batch has aged out of the short display history.
     #[serde(default)]
     trails: BTreeMap<String, Vec<Gear>>,
@@ -96,6 +96,7 @@ pub struct ResultView {
     pub sold: bool,
     pub issue: Option<String>,
     pub screen: bool,
+    pub pending: bool,
 }
 fn by_id(profile: &Profile) -> HashMap<&str, &Gear> {
     profile
@@ -130,6 +131,9 @@ fn issue(a: &Gear, b: &Gear) -> Option<String> {
     if !same_identity(a, b) || b.level <= a.level || b.value <= a.value {
         return Some("身份、等级或主属性变化不符".into());
     }
+    if b.stars == 6 && b.level == 15 && main_stat(b.main, 15) != Some(b.value) {
+        return Some("主属性与六星 +15 数值不符".into());
+    }
     let rolls = (b.level.min(12) / 3 - a.level.min(12) / 3) as usize;
     if b.subs.len() < a.subs.len() {
         return Some("原副属性消失".into());
@@ -151,13 +155,16 @@ fn issue(a: &Gear, b: &Gear) -> Option<String> {
     None
 }
 
+impl Sample {
+    fn waiting_for(&self, goal: Option<i64>) -> bool {
+        self.position.is_some()
+            && !self.sold
+            && goal.is_some_and(|n| self.after.as_ref().is_none_or(|g| g.level < n))
+    }
+}
 impl Session {
     fn pending(&self) -> bool {
-        self.goal.is_some_and(|goal| {
-            self.entries.iter().any(|e| {
-                e.position.is_some() && !e.sold && e.after.as_ref().is_none_or(|g| g.level < goal)
-            })
-        })
+        self.entries.iter().any(|e| e.waiting_for(self.goal))
     }
 }
 impl Book {
@@ -182,7 +189,7 @@ impl Book {
             return;
         }
         let stage = a.level / 3;
-        if stage >= b.level.min(12) / 3 {
+        if stage >= b.level / 3 {
             return;
         }
         let trail = self.trails.entry(sample.id.clone()).or_default();
@@ -224,11 +231,16 @@ impl Book {
         for b in self.sessions {
             let mut entries = vec![];
             for e in b.entries {
+                let missing = e.waiting_for(b.goal);
                 let mut issue = e.issue;
                 let cur = current.get(e.id.as_str()).copied();
                 if !e.sold {
+                    // Older versions stored intermediate progress as an error.
+                    if missing && issue.as_deref() == Some("尚未到达目标档位") {
+                        issue = None;
+                    }
                     if marks.contains(&e.id) {
-                        issue = Some("本地已标记，保留复核".into())
+                        issue = Some("本地已标记，请复核".into())
                     } else if cur.is_none() {
                         issue = Some("当前仓库已找不到该 ID".into())
                     } else if let (Some(after), Some(g)) = (&e.after, cur) {
@@ -244,8 +256,16 @@ impl Book {
                             );
                         }
                     }
+                    if issue.is_none() {
+                        if missing && !b.open {
+                            issue = Some("已结束等待，未收到目标档位结果".into());
+                        } else if b.goal.is_some() && e.position.is_none() {
+                            issue = Some("不在预选批次内，请单独核对".into());
+                        }
+                    }
                 }
                 entries.push(ResultView {
+                    pending: b.open && missing,
                     id: e.id,
                     position: e.position,
                     before: e.before.map(|g| score(g, e.screen)),
@@ -314,9 +334,6 @@ impl Book {
                         if wait.goal.is_some_and(|n| after.level > n) {
                             expected.issue = Some("实际强化超过目标档位".into());
                             wait.unexpected = true;
-                        } else if wait.goal.is_some_and(|n| after.level < n) {
-                            // Some exporters report each intermediate level.
-                            expected.issue = Some("尚未到达目标档位".into());
                         }
                     } else {
                         expected.issue = incoming.issue
@@ -417,7 +434,7 @@ impl Store {
         if report.review.revision != revision {
             return Err("仓库已更新，请重新核对本批".into());
         }
-        if picks.is_empty() || picks.len() > LIMIT || !matches!(goal, 3 | 6 | 9 | 12) {
+        if picks.is_empty() || picks.len() > LIMIT || !matches!(goal, 3 | 6 | 9 | 12 | 15) {
             return Err("请选择同一目标档位的 1 至 30 枚符文".into());
         }
         let mut entries = vec![];
@@ -438,7 +455,7 @@ impl Store {
                 || !ids.insert(&p.id)
                 || p.position > report.items.len()
                 || g.kind != "符文"
-                || !matches!(row.decision.action.as_str(), "强化" | "保留" | "出售")
+                || !matches!(row.decision.action.as_str(), "强化" | "出售")
                 || g.level >= goal
                 || report.marks.contains(&p.id)
             {
@@ -516,30 +533,31 @@ impl Store {
             if provisional {
                 if pending.is_none()
                     || g.kind != "符文"
-                    || crate::automation::task::next(g) != reading.level
+                    || next_target(g.level) != Some(reading.level)
                 {
                     continue;
                 }
-                let Some(next) = reading.upgraded(g, reading.level) else {
-                    continue;
-                };
-                // At +3..+12 the six-star main-stat gain is deterministic.
-                // Reject dropped digits or a neighboring OCR value even if
-                // the substats alone could match the selected rune.
-                let gain = match g.main {
-                    1 => 120,
-                    3 | 5 => 8,
-                    8 => 2,
-                    10 => 4,
-                    2 | 4 | 6 | 9 | 11 | 12 => 3,
-                    _ => continue,
-                };
                 if g.stars != 6
-                    || reading.level > 12
-                    || next.value != g.value + ((reading.level - g.level) * gain) as f64
+                    || main_stat(g.main, g.level) != Some(g.value)
+                    || main_stat(g.main, reading.level) != Some(reading.main.1 as f64)
                 {
                     continue;
                 }
+                let next = if reading.level == 15 {
+                    // Read-only final-stage estimate. Every secondary line,
+                    // including innate and grind values, must be identical.
+                    let mut next = g.clone();
+                    next.level = 15;
+                    next.value = reading.main.1 as f64;
+                    if !reading.matches(&next) {
+                        continue;
+                    }
+                    next
+                } else if let Some(next) = reading.upgraded(g, reading.level) {
+                    next
+                } else {
+                    continue;
+                };
                 observed = Some(next);
             }
             if found.is_some() {

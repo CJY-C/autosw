@@ -8,6 +8,10 @@ const DEMO: &[u8] = include_bytes!("../../examples/demo.json");
 fn db() -> (Store, String) {
     let db = Store::open(Path::new(":memory:")).unwrap();
     let (id, _) = db.save(parse(DEMO).unwrap()).unwrap();
+    // The legacy OCR fixtures use rare runes that cannot reach 22 raw speed.
+    let mut config = autosw::score::Config::default();
+    config.high_standard.enabled = false;
+    db.report(&id, Some(config)).unwrap();
     (db, id)
 }
 fn report() -> Report {
@@ -216,7 +220,7 @@ fn pending_survives_and_reconciles() {
     let g = p.items.iter_mut().find(|g| g.id == a.id).unwrap();
     g.level = 6;
     g.subs[0].base += 5.;
-    db.record(&id, &a.id, g.clone(), "保留".into()).unwrap();
+    db.record(&id, &a.id, g.clone(), "强化".into()).unwrap();
     db.save(p).unwrap();
     assert_eq!(
         db.audit(&id, &db.report(&id, None).unwrap()).unwrap()[0].reconciliation,

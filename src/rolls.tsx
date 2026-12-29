@@ -52,7 +52,11 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
           最长连跳 <strong>{interval(a.chain)}</strong>
         </b>
         <small>
-          到 +12 还可跳 {a.remaining} 次 · 新开 {a.reveals} 条
+          {g.level >= 12
+            ? g.level === 15
+              ? "+15 已满级 · 副属性已定型"
+              : "副属性已定型 · +15 只提升主属性"
+            : `到 +12 还可跳 ${a.remaining} 次 · 新开 ${a.reveals} 条`}
         </small>
       </div>
       {a.hits > 1 && (

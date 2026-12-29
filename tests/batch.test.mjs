@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  batchStage,
   candidate,
   carryOptions,
   nextStage,
@@ -36,10 +37,10 @@ const row = (id, speed, grind = 0, props = {}) => ({
   subs: [{ code: 8, base: speed, grind }],
   ...props,
 });
-const item = (id, spd, grind = 0, mark = "保留") => ({
+const item = (id, spd, grind = 0, mark = "强化") => ({
   id: "符文-" + id,
   before: row(id, spd - 6, grind),
-  after: row(id, spd, grind, { level: 12, action: mark }),
+  after: row(id, spd, grind, { level: 12, action: mark, target: 15 }),
   sold: false,
   issue: null,
 });
@@ -62,7 +63,7 @@ const spd = { ...initialOrder, key: "stat" };
 test("next stage carries kept runes in previous grid order and excludes sold, protected, flagged and sell suggestions", () => {
   const b = batch();
   b.goal = 3;
-  b.entries.forEach((e) => (e.after.level = 3));
+  b.entries.forEach((e) => Object.assign(e.after, { level: 3, target: 6 }));
   b.entries[2].sold = true;
   b.entries[1].issue = "属性变化";
   b.entries[4].after.protected = ["已锁定"];
@@ -88,7 +89,52 @@ test("next stage carries kept runes in previous grid order and excludes sold, pr
   assert.equal(nextStage({ ...b, unexpected: true }), null);
   b.entries[5].after = null;
   assert.equal(nextStage(b), null);
-  assert.equal(nextStage(batch()), null);
+  assert.equal(nextStage(batch()), 15);
+});
+
+test("+12 carries recommendations in grid order to +15 and stops with no fifth substat hit", () => {
+  const b = batch();
+  b.goal = null;
+  const cells = orderResults(b, spd);
+  assert.equal(batchStage(b), 12);
+  const { goal, picks } = carryOptions(b, cells, new Map());
+  assert.equal(goal, 15);
+  assert.deepEqual(
+    picks.map((p) => [p.id, p.position]),
+    [
+      ["符文-4", 1],
+      ["符文-1", 2],
+      ["符文-10", 3],
+      ["符文-11", 4],
+    ],
+  );
+  const e = b.entries[1];
+  assert.ok(candidate(e.after, 15, new Set()));
+  assert.ok(!candidate(e.after, 12, new Set()));
+  assert.ok(!trackable(e.after, 18, new Set()));
+  assert.equal(verdict({ ...e, pending: true, issue: null }), "等待");
+  assert.equal(verdict({ ...e, pending: true, issue: "已锁定" }), "复核");
+  for (const level of [13, 14]) {
+    assert.equal(
+      nextStage({ ...b, entries: [{ ...e, after: { ...e.after, level } }] }),
+      15,
+    );
+  }
+  e.before = e.after;
+  e.after = { ...e.after, value: 63, level: 15, target: null, action: "保留" };
+  assert.equal(batchStage(b), null);
+  assert.equal(nextStage(b), null);
+  assert.equal(
+    changes(e, { metrics: { 4: { name: "攻击%" } } }),
+    "主属性 攻击% 47 → 63，副属性不变",
+  );
+  b.entries = [e];
+  assert.equal(batchStage(b), 15);
+  assert.equal(nextStage(b), null);
+  assert.deepEqual(
+    carryOptions(b, orderResults(b, spd), new Map([[e.id, true]])).options,
+    [],
+  );
 });
 
 test("warehouse retains ineligible and marked cells, numeric IDs and ties across a page", () => {
@@ -120,7 +166,7 @@ test("warehouse retains ineligible and marked cells, numeric IDs and ties across
     assert.equal(candidate(x, 12, marks), false);
   const retained = row(1, 15, 0, { action: "保留" });
   assert.equal(candidate(retained, 12, marks), false);
-  assert.equal(trackable(retained, 12, marks), true);
+  assert.equal(trackable(retained, 12, marks), false);
   assert.equal(trackable(retained, 9, marks), false);
 });
 

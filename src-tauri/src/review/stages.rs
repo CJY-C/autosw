@@ -185,15 +185,16 @@ impl Store {
             .or_else(|| {
                 s.entries
                     .iter()
+                    .filter(|e| !e.sold)
                     .find_map(|e| Some(e.after.as_ref()?.gear.level))
             })
             .ok_or("未收到强化档位")?;
-        if !matches!(stage, 3 | 6 | 9)
-            || s.entries
-                .iter()
-                .any(|e| !e.sold && e.after.as_ref().is_none_or(|r| r.gear.level != stage))
+        let goal = super::next_target(stage).ok_or("已到 +15，不能继续强化")?;
+        if s.entries
+            .iter()
+            .any(|e| !e.sold && e.after.as_ref().is_none_or(|r| r.gear.level != stage))
         {
-            return Err("需同一档完整的 +3、+6 或 +9 结果".into());
+            return Err("需收齐同一等级的强化结果".into());
         }
         let mut ids = HashSet::new();
         let mut positions = HashSet::new();
@@ -221,7 +222,7 @@ impl Store {
                 || !g.protected.is_empty()
                 || !g.warnings.is_empty()
                 || report.marks.contains(&p.id)
-                || !matches!(row.decision.action.as_str(), "强化" | "保留" | "出售")
+                || !matches!(row.decision.action.as_str(), "强化" | "出售")
             {
                 return Err("有重复、受保护或状态已变化的符文，请重新核对".into());
             }
@@ -236,7 +237,7 @@ impl Store {
             });
         }
         let mut book = self.book(account)?;
-        book.push("等待结果", Some(stage + 3), entries);
+        book.push("等待结果", Some(goal), entries);
         book.sessions[0].previous = Some(number);
         self.save_book(account, &mut book)
     }

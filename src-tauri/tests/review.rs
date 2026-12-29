@@ -10,8 +10,9 @@ use std::{path::Path, time::SystemTime};
 
 const ACCOUNT: &str = "1001";
 fn rune(id: u64, level: i64, spd: i64, hp: i64, cr: i64) -> Value {
+    let main = if level == 15 { 63 } else { 11 + 3 * level };
     json!({"rune_id":id, "slot_no":6, "set_id":13, "class":6, "extra":5,
-      "upgrade_curr":level, "pri_eff":[4,11+3*level], "prefix_eff":[11,4],
+      "upgrade_curr":level, "pri_eff":[4,main], "prefix_eff":[11,4],
       "sec_eff":[[8,spd,0,0],[2,hp,0,0],[9,cr,0,0],[6,6,0,0]]})
 }
 fn profile(runes: Vec<Value>) -> autosw::gear::Profile {
@@ -104,9 +105,12 @@ fn keep_and_advance_excludes_sold_and_blocked_but_retains_previous_result_positi
     assert_eq!(b.entries[0].id, "符文-5");
     assert_eq!(b.entries[1].position, Some(5));
     assert_eq!(b.entries[1].before.as_ref().unwrap().gear.level, 3);
-    for level in [6, 9, 12] {
+    for level in [6, 9, 12, 15] {
         for id in [1, 5] {
-            assert!(send(&db, event(rune(id, level, 6 + level * 2, 5, 4))));
+            assert!(send(
+                &db,
+                event(rune(id, level, 6 + level.min(12) * 2, 5, 4))
+            ));
         }
         let r = db.report(ACCOUNT, None).unwrap();
         let b = &r.review.sessions[0];
@@ -126,9 +130,9 @@ fn keep_and_advance_excludes_sold_and_blocked_but_retains_previous_result_positi
                 .as_ref()
                 .unwrap()
                 .chain,
-            [level as u8 / 3; 2]
+            [level.min(12) as u8 / 3; 2]
         );
-        assert_eq!(carry(&db, b.number, &[(1, 1), (5, 2)]).is_ok(), level < 12);
+        assert_eq!(carry(&db, b.number, &[(1, 1), (5, 2)]).is_ok(), level < 15);
     }
 }
 
@@ -136,8 +140,8 @@ fn screen(level: i64) -> autosw::automation::vision::Reading {
     autosw::automation::vision::Reading {
         title: "暴走符文(6)".into(),
         level,
-        main: (4, 11 + 3 * level),
-        lines: vec![(2, 5), (6, 6), (8, 6 + 2 * level), (9, 4), (11, 4)],
+        main: (4, if level == 15 { 63 } else { 11 + 3 * level }),
+        lines: vec![(2, 5), (6, 6), (8, 6 + 2 * level.min(12)), (9, 4), (11, 4)],
     }
 }
 #[test]
@@ -148,7 +152,7 @@ fn read_only_chain_survives_late_swex_and_never_changes_inventory() {
     wrong.main.1 = 200;
     let revision = db.report(ACCOUNT, None).unwrap().review.revision;
     assert!(db.record_screen(ACCOUNT, revision, 1, &wrong).is_err());
-    for n in 1..=4u64 {
+    for n in 1..=5u64 {
         let level = n as i64 * 3;
         let rev = db.report(ACCOUNT, None).unwrap().review.revision;
         assert!(db.record_screen(ACCOUNT, rev, n, &screen(level)).unwrap());
@@ -166,20 +170,20 @@ fn read_only_chain_survives_late_swex_and_never_changes_inventory() {
             .rolls
             .as_ref()
             .unwrap();
-        assert_eq!(rolls.maxed, [n as u8; 2]);
-        assert_eq!(rolls.chain, [n as u8; 2]);
-        if n < 4 {
+        assert_eq!(rolls.maxed, [n.min(4) as u8; 2]);
+        assert_eq!(rolls.chain, [n.min(4) as u8; 2]);
+        if n < 5 {
             carry(&db, n, &[(1, 1)]).unwrap()
         }
     }
     assert!(send(&db, event(rune(1, 1, 6, 5, 4))));
-    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 4);
-    for n in 1..=4 {
-        assert!(send(&db, event(rune(1, n * 3, 6 + 6 * n, 5, 4))));
+    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 5);
+    for n in 1..=5 {
+        assert!(send(&db, event(rune(1, n * 3, 6 + 6 * n.min(4), 5, 4))));
         let r = db.report(ACCOUNT, None).unwrap();
         assert_eq!(r.items[0].gear.level, n * 3);
-        assert_eq!(r.review.sessions.len(), 4);
-        assert!(!r.review.sessions[4 - n as usize].entries[0].screen);
+        assert_eq!(r.review.sessions.len(), 5);
+        assert!(!r.review.sessions[5 - n as usize].entries[0].screen);
     }
 }
 
@@ -252,7 +256,7 @@ fn review_reads_batch_quote_without_exposing_a_click_target() {
 }
 
 #[test]
-fn swex_plugin_to_real_watcher_to_store_across_four_stages() {
+fn swex_plugin_to_real_watcher_to_store_across_five_stages() {
     use autosw::{
         sync::{health, install_plugin, Activity, Kind, Outcome},
         watcher::watch,
@@ -295,10 +299,10 @@ fn swex_plugin_to_real_watcher_to_store_across_four_stages() {
         );
         rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap()
     };
-    for n in 1..=4 {
+    for n in 1..=5 {
         let file = fire(
             "UpgradeRuneList_v2",
-            json!({"rune_info_list":[{"rune":rune(1,n*3,6+6*n,5,4)}]}),
+            json!({"rune_info_list":[{"rune":rune(1,n*3,6+6*n.min(4),5,4)}]}),
         );
         let (info, result) = db.observe(&file);
         assert!(result.unwrap());
@@ -318,8 +322,11 @@ fn swex_plugin_to_real_watcher_to_store_across_four_stages() {
         let b = &r.review.sessions[0];
         assert_eq!(b.goal, Some(n * 3));
         assert!(!b.open && !b.unexpected);
-        assert_eq!(b.entries[0].after.as_ref().unwrap().gear.level, n * 3);
-        if n < 4 {
+        let after = b.entries[0].after.as_ref().unwrap();
+        assert_eq!(after.gear.level, n * 3);
+        assert_eq!(after.decision.action, if n == 5 { "保留" } else { "强化" });
+        assert_eq!(after.decision.rolls.as_ref().unwrap().hits, n.min(4) as u8);
+        if n < 5 {
             carry(&db, n as u64, &[(1, 1)]).unwrap();
         }
     }
@@ -330,7 +337,7 @@ fn swex_plugin_to_real_watcher_to_store_across_four_stages() {
     observer.rescan().unwrap();
     let p = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
     assert!(!db.observe(&p).1.unwrap());
-    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 4);
+    assert_eq!(db.report(ACCOUNT, None).unwrap().review.sessions.len(), 5);
     drop(observer);
     fs::remove_dir_all(root).unwrap();
 }
@@ -450,7 +457,7 @@ fn thresholds_defer_ambiguous_rolls_and_keep_custom_protection() {
     });
     assert_eq!(c.evaluate(&g).action, "复核");
     c.cutoffs[0].stat = -2;
-    assert_eq!(c.evaluate(&g).action, "保留");
+    assert_eq!(c.evaluate(&g).action, "强化");
     let g = gear(rune(1, 9, 16, 13, 4));
     assert_eq!(c.evaluate(&g).action, "复核");
     let mut g = gear(rune(1, 9, 12, 13, 10));
@@ -460,7 +467,7 @@ fn thresholds_defer_ambiguous_rolls_and_keep_custom_protection() {
         main: 4,
         ..Default::default()
     });
-    assert_eq!(c.evaluate(&g).action, "保留");
+    assert_eq!(c.evaluate(&g).action, "强化");
     g.protected.push("已装备".into());
     assert_eq!(c.evaluate(&g).action, "保护");
     c.cutoffs[0].minima[3] = 4.5;
@@ -600,18 +607,174 @@ fn shipped_batch_uses_two_sorts_and_retains_all_positions() {
         let a = &e.after.as_ref().unwrap().decision;
         assert_eq!(
             a.action,
-            if matches!(
-                e.id.as_str(),
-                "符文-103" | "符文-104" | "符文-108" | "符文-109"
-            ) {
-                "出售"
+            if matches!(e.id.as_str(), "符文-101" | "符文-102" | "符文-105") {
+                "强化"
             } else {
-                "保留"
+                "出售"
             },
             "{} {:?}",
             e.id,
             a.reasons
         );
+    }
+    let preview = db.preview_rules(&account, r.config.clone()).unwrap();
+    assert_eq!((preview.basic.finish, preview.basic.sell), (6, 4));
+    assert_eq!((preview.high.finish, preview.high.sell), (3, 7));
+    let picks: Vec<_> = [(101, 1), (105, 4), (102, 7)]
+        .into_iter()
+        .map(|(id, position)| Pick {
+            id: format!("符文-{id}"),
+            position,
+        })
+        .collect();
+    db.advance_review(&account, r.review.revision, batch.number, &picks)
+        .unwrap();
+    let event: Value =
+        serde_json::from_slice(include_bytes!("../../examples/batch-finished.json")).unwrap();
+    assert!(db.import_event(&event, u64::MAX).unwrap().1);
+    let result = db.report(&account, None).unwrap();
+    let final_batch = &result.review.sessions[0];
+    assert_eq!(final_batch.goal, Some(15));
+    assert_eq!(final_batch.previous, Some(batch.number));
+    assert!(!final_batch.open && !final_batch.unexpected);
+    for (pick, e) in picks.iter().zip(&final_batch.entries) {
+        assert_eq!(pick.id, e.id);
+        assert_eq!(Some(pick.position), e.position);
+        assert!(e.issue.is_none());
+        let a = e.before.as_ref().unwrap();
+        let b = e.after.as_ref().unwrap();
+        assert_eq!(a.decision.action, "强化");
+        assert_eq!(a.decision.target, Some(15));
+        assert_eq!(b.decision.action, "保留");
+        assert_eq!(b.decision.target, None);
+        assert_eq!(a.decision.rolls, b.decision.rolls);
+        assert_eq!(a.decision.effective_pct, b.decision.effective_pct);
+    }
+    assert!(db
+        .advance_review(&account, result.review.revision, final_batch.number, &picks)
+        .is_err());
+}
+
+#[test]
+fn last_stage_rejects_wrong_main_stat_and_changed_substats() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.save(profile(vec![rune(1, 12, 30, 5, 4)])).unwrap();
+    let revision = db.report(ACCOUNT, None).unwrap().review.revision;
+    let one = [Pick {
+        id: "符文-1".into(),
+        position: 1,
+    }];
+    assert!(db.plan_review(ACCOUNT, revision, 18, &one).is_err());
+    db.plan_review(ACCOUNT, revision, 15, &one).unwrap();
+    let revision = db.report(ACCOUNT, None).unwrap().review.revision;
+    let mut wrong = screen(15);
+    wrong.main.1 = 56; // +15 is not a linear +3 gain.
+    assert!(db.record_screen(ACCOUNT, revision, 1, &wrong).is_err());
+    wrong = screen(15);
+    wrong.lines[0].1 += 5;
+    assert!(db.record_screen(ACCOUNT, revision, 1, &wrong).is_err());
+    send(&db, event(rune(1, 15, 30, 10, 4)));
+    let result = db.report(ACCOUNT, None).unwrap();
+    let e = &result.review.sessions[0].entries[0];
+    assert!(e.issue.is_some());
+    assert_eq!(e.after.as_ref().unwrap().decision.action, "复核");
+    assert_eq!(result.items[0].decision.action, "复核");
+}
+
+#[test]
+fn intermediate_main_stat_levels_wait_for_fifteen_and_can_resume_from_inventory() {
+    for start in 12..=14 {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        db.save(profile(vec![rune(1, 9, 24, 5, 4)])).unwrap();
+        send(&db, event(rune(1, start, 30, 5, 4)));
+        carry(&db, 1, &[(1, 1)]).unwrap();
+        for step in start + 1..=15 {
+            send(&db, event(rune(1, step, 30, 5, 4)));
+            let r = db.report(ACCOUNT, None).unwrap();
+            let b = &r.review.sessions[0];
+            assert_eq!(b.goal, Some(15));
+            assert_eq!(b.open, step < 15);
+            assert_eq!(b.entries[0].pending, step < 15);
+            if step == 15 {
+                assert!(b.entries[0].issue.is_none());
+                assert_eq!(b.entries[0].after.as_ref().unwrap().decision.action, "保留");
+            }
+        }
+    }
+}
+
+#[test]
+fn waiting_applies_only_to_selected_ids_and_ends_with_the_batch() {
+    let db = store(3);
+    plan(&db, 2);
+    send(&db, event(rune(1, 1, 6, 5, 4)));
+    send(&db, event(rune(3, 1, 6, 5, 4)));
+    let r = db.report(ACCOUNT, None).unwrap();
+    let b = &r.review.sessions[0];
+    assert!(b.unexpected && b.open);
+    assert!(b.entries[0].pending && b.entries[0].issue.is_none());
+    assert!(b.entries[1].pending && b.entries[1].issue.is_none());
+    assert!(!b.entries[2].pending && b.entries[2].issue.is_some());
+    db.stop_review(ACCOUNT, b.number).unwrap();
+    let r = db.report(ACCOUNT, None).unwrap();
+    assert!(r.review.sessions[0]
+        .entries
+        .iter()
+        .all(|e| !e.pending && e.issue.is_some()));
+}
+
+#[test]
+fn final_stage_main_stats_are_verified_without_a_fifth_roll() {
+    for (code, slot, prior, final_value) in [
+        (1, 5, 1800, 2448),
+        (2, 2, 47, 63),
+        (3, 1, 118, 160),
+        (5, 3, 118, 160),
+        (4, 6, 47, 63),
+        (6, 6, 47, 63),
+        (8, 2, 31, 42),
+        (9, 4, 43, 58),
+        (10, 4, 59, 80),
+        (11, 6, 48, 64),
+        (12, 6, 48, 64),
+    ] {
+        let db = Store::open(Path::new(":memory:")).unwrap();
+        let mut v = rune(1, 12, 30, 5, 4);
+        v["prefix_eff"] = json!([0, 0]);
+        // Use four max rolls in a different stat from each tested main.
+        v["sec_eff"] = if code == 8 {
+            json!([[2, 40, 0, 0], [9, 5, 0, 0], [6, 6, 0, 0], [10, 5, 0, 0]])
+        } else {
+            let mut subs = vec![json!([8, 30, 0, 0])];
+            for sub in [2, 9, 10, 11] {
+                if sub != code && subs.len() < 4 {
+                    subs.push(json!([sub, 5, 0, 0]));
+                }
+            }
+            json!(subs)
+        };
+        v["pri_eff"] = json!([code, prior]);
+        v["slot_no"] = json!(slot);
+        db.save(profile(vec![v.clone()])).unwrap();
+        let rev = db.report(ACCOUNT, None).unwrap().review.revision;
+        db.plan_review(
+            ACCOUNT,
+            rev,
+            15,
+            &[Pick {
+                id: "符文-1".into(),
+                position: 1,
+            }],
+        )
+        .unwrap();
+        v["pri_eff"] = json!([code, final_value]);
+        v["upgrade_curr"] = json!(15);
+        db.save(profile(vec![v])).unwrap();
+        let r = db.report(ACCOUNT, None).unwrap();
+        assert!(!r.review.sessions[0].open);
+        assert!(r.review.sessions[0].entries[0].issue.is_none());
+        assert_eq!(r.items[0].decision.action, "保留");
+        assert_eq!(r.items[0].decision.rolls.as_ref().unwrap().hits, 4);
     }
 }
 
@@ -750,7 +913,7 @@ fn speed_is_weighted_but_other_stats_can_pass_the_combined_rules() {
         },
     ];
     let g = gear(rune(1, 12, 6, 40, 4));
-    assert_eq!(c.evaluate(&g).action, "保留");
+    assert_eq!(c.evaluate(&g).action, "强化");
     c.first_cutoff_only = true;
     assert_eq!(c.evaluate(&g).action, "出售");
     c.first_cutoff_only = false;
@@ -761,7 +924,9 @@ fn speed_is_weighted_but_other_stats_can_pass_the_combined_rules() {
     g.subs[0].grind = 3.;
     assert_eq!(c.evaluate(&g).action, "出售");
     c.cutoffs[0].raw = false;
-    assert_eq!(c.evaluate(&g).action, "保留");
+    assert_eq!(c.evaluate(&g).action, "出售"); // High speed uses raw values only.
+    c.high_standard.enabled = false;
+    assert_eq!(c.evaluate(&g).action, "强化");
 }
 
 #[test]
@@ -797,6 +962,30 @@ fn native_single_events_do_not_shift_the_following_plugin_batch() {
         );
         assert!(db.save(profile(vec![rune(1, 0, 6, 5, 4)])).is_err());
         assert_eq!(db.report(ACCOUNT, None).unwrap().items.len(), 3);
+    }
+}
+
+#[test]
+fn a_previous_batch_of_the_same_ids_does_not_hide_the_final_batch() {
+    let db = store(3);
+    let batch = |level| {
+        let runes: Vec<_> = (1..=3).map(|id| rune(id, level, 30, 5, 4)).collect();
+        json!({"wizard_id":ACCOUNT, "action":"upgrade_runes","rune_id_list":[3,1,2],"runes":runes})
+    };
+    assert!(send(&db, batch(12)));
+    for id in 1..=3 {
+        assert!(send(&db, event(rune(id, 15, 30, 5, 4))));
+    }
+    assert!(send(&db, batch(15)));
+    assert!(!send(&db, batch(15)));
+    let r = db.report(ACCOUNT, None).unwrap();
+    let b = &r.review.sessions[0];
+    assert_eq!(b.entries.len(), 3);
+    assert_eq!(b.entries[0].id, "符文-3");
+    for e in &b.entries {
+        assert_eq!(e.before.as_ref().unwrap().gear.level, 12);
+        assert_eq!(e.after.as_ref().unwrap().gear.level, 15);
+        assert_eq!(e.after.as_ref().unwrap().decision.action, "保留");
     }
 }
 

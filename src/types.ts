@@ -37,6 +37,7 @@ export type Row = {
   action: string;
   reasons: string[];
   score: number | null;
+  effective_pct: number | null;
   parts: (number | null)[];
   potential: number | null;
   target: number | null;
@@ -63,6 +64,7 @@ export type Cutoff = {
 };
 export type ResultEntry = {
   id: string;
+  pending: boolean;
   position: number | null;
   before: Row | null;
   after: Row | null;
@@ -82,6 +84,14 @@ export type Batch = {
   previous: number | null;
 };
 export type Config = {
+  high_standard: {
+    enabled: boolean;
+    speed: number[];
+    chain: number;
+    quality_pct: number;
+    efficiency_pct: number;
+    effective: number[];
+  };
   cutoffs: Cutoff[];
   first_cutoff_only: boolean;
   tier: number;
@@ -139,11 +149,13 @@ export function csv(rows: Row[], c: Config) {
       "副属性",
       "评分",
       "潜力",
+      "多属性效率（%）",
       "已强化副属性次数",
       "满跳次数",
       "最长连跳",
       "副属性强化明细（不含研磨）",
       "建议",
+      "建议目标",
       "理由",
     ],
     ...rows.map((g) => [
@@ -156,6 +168,7 @@ export function csv(rows: Row[], c: Config) {
       desc(g, c),
       fmt(g.score),
       fmt(g.potential),
+      fmt(g.effective_pct),
       g.rolls?.hits ?? "",
       g.rolls ? interval(g.rolls.maxed) : "",
       g.rolls ? interval(g.rolls.chain) : "",
@@ -174,6 +187,7 @@ export function csv(rows: Row[], c: Config) {
         )
         .join(" / ") ?? "",
       g.action,
+      g.action === "强化" ? "+" + g.target : "",
       g.reasons.join("，"),
     ]),
   ];

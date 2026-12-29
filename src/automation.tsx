@@ -156,7 +156,10 @@ export function Automation({
             <div className="mr-auto">
               <b>
                 {g
-                  ? title(g) + "  +" + g.level + " → +" + g.target
+                  ? title(g) +
+                    "  +" +
+                    g.level +
+                    (g.target ? " → +" + g.target : " · " + g.action)
                   : "已不在快照中"}
                 　{queue[i]}
               </b>

@@ -50,17 +50,19 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
           <div>
             {badge(g.action)}
             <h1 className="mt-2">
-              {fmt(g.score)} <small> / 保留线 {g.cut}</small>
+              {fmt(g.score)} <small> / 评分线 {g.cut}</small>
             </h1>
           </div>
-          {g.target && (
+          {c.high_standard.enabled && g.effective_pct != null && (
             <div>
-              潜力上限 {fmt(g.potential)}
-              <small>
-                {g.action === "强化"
-                  ? "建议强化至 +" + g.target
-                  : "下一阶段 +" + g.target}
-              </small>
+              多属性效率 {g.effective_pct.toFixed(1)}%
+              <small>高标准 · 研磨前</small>
+            </div>
+          )}
+          {(g.potential != null || g.action === "强化") && (
+            <div>
+              {g.potential != null && "潜力上限 " + fmt(g.potential)}
+              {g.action === "强化" && <small>建议强化至 +{g.target}</small>}
             </div>
           )}
         </div>
@@ -84,9 +86,11 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
             </div>
           );
         })}
-        <p className="mt-5">
-          潜力按剩余强化次数和最高单次得分估算，不代表实际强化结果。请在游戏中核对装备。
-        </p>
+        {g.potential != null && (
+          <p className="mt-5">
+            潜力按剩余强化次数和最高单次得分估算。请在游戏中核对装备。
+          </p>
+        )}
       </article>
     </div>
   );
@@ -157,17 +161,19 @@ export function Items({
           .includes(q.trim())),
   );
   const by = (g: Row) =>
-    sort === "满跳优先"
-      ? (g.rolls?.maxed[0] ?? -1)
-      : sort === "连跳优先"
-        ? (g.rolls?.chain[0] ?? -1)
-        : sort === "速度优先"
-          ? (g.subs.find((s) => s.code === 8)?.base ?? -1)
-          : sort === "强化等级"
-            ? g.level
-            : sort === "潜力优先"
-              ? (g.potential ?? -1)
-              : (g.score ?? -1);
+    sort === "多属性效率优先"
+      ? (g.effective_pct ?? -1)
+      : sort === "满跳优先"
+        ? (g.rolls?.maxed[0] ?? -1)
+        : sort === "连跳优先"
+          ? (g.rolls?.chain[0] ?? -1)
+          : sort === "速度优先"
+            ? (g.subs.find((s) => s.code === 8)?.base ?? -1)
+            : sort === "强化等级"
+              ? g.level
+              : sort === "潜力优先"
+                ? (g.potential ?? -1)
+                : (g.score ?? -1);
   rows.sort((a, b) => (by(b) - by(a)) * (sort === "低分优先" ? -1 : 1));
   const max = Math.max(0, Math.ceil(rows.length / 40) - 1),
     idx = Math.min(max, pageNo),
@@ -213,7 +219,9 @@ export function Items({
             "低分优先",
             "强化等级",
             "潜力优先",
-            ...(page === 2 ? [] : ["满跳优先", "连跳优先", "速度优先"]),
+            ...(page === 2
+              ? []
+              : ["满跳优先", "连跳优先", "速度优先", "多属性效率优先"]),
           ].map((x) => (
             <option key={x}>{x}</option>
           ))}
@@ -259,7 +267,7 @@ export function Items({
           {page !== 2 && (
             <Button
               disabled={active.length > 3 || !active.every(eligible)}
-              title="仅限 1 至 3 枚未研磨的强化候选，将替换当前队列"
+              title="仅限 1 至 3 枚低于 +12、未研磨的强化候选。+15 可在批量复评中跟踪"
               onClick={() => enqueue(active.map((g) => g.id))}
             >
               加入自动化
@@ -337,6 +345,12 @@ export function Items({
               </td>
               <td>
                 <b>{fmt(g.score)}</b>
+                {(c.high_standard.enabled || sort === "多属性效率优先") &&
+                  g.effective_pct != null && (
+                    <small title="多属性效率">
+                      {g.effective_pct.toFixed(1)}%
+                    </small>
+                  )}
               </td>
               <td>
                 {badge(g.action)}

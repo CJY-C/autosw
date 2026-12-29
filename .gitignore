@@ -12,3 +12,4 @@ src-tauri/gen/
 captures/
 !examples/batch-before.json
 !examples/batch-result.json
+!examples/batch-finished.json

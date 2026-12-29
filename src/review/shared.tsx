@@ -195,11 +195,16 @@ export function Focus({
             </b>
           </div>
           <div>
-            保留线<b>{g.cut}</b>
+            评分线<b>{g.cut}</b>
           </div>
           {g.potential != null && (
             <div>
               潜力上限<b>{fmt(g.potential)}</b>
+            </div>
+          )}
+          {c.high_standard.enabled && g.effective_pct != null && (
+            <div>
+              多属性效率<b>{g.effective_pct.toFixed(1)}%</b>
             </div>
           )}
         </div>
@@ -207,6 +212,8 @@ export function Focus({
           <p>已收到出售记录，保留原格位。</p>
         ) : entry?.issue ? (
           <p className="caution">{entry.issue}</p>
+        ) : entry?.pending && entry.after ? (
+          <p>已收到 +{entry.after.level}，等待目标档位后再复评。</p>
         ) : (
           <>
             {entry && !entry.after && <p>等待实测结果，当前为强化前属性。</p>}

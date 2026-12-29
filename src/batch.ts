@@ -1,5 +1,7 @@
 import type { Batch, Config, ResultEntry, Row } from "./types";
 
+export const goals = [3, 6, 9, 12, 15];
+
 export type Order = {
   key: "acquired" | "grade" | "level" | "stat" | "raw" | "sequence" | "manual";
   desc: boolean;
@@ -115,13 +117,14 @@ export function warehouse(
 }
 export function trackable(g: Row, goal: number, marks: Set<string>) {
   return (
+    goals.includes(goal) &&
     g.kind === "符文" &&
     g.stars === 6 &&
     !marks.has(g.id) &&
     !g.protected.length &&
     !g.warnings.length &&
     g.level < goal &&
-    ["强化", "保留", "出售"].includes(g.action)
+    ["强化", "出售"].includes(g.action)
   );
 }
 export function candidate(g: Row, goal: number, marks: Set<string>) {
@@ -130,6 +133,7 @@ export function candidate(g: Row, goal: number, marks: Set<string>) {
 export function verdict(e: ResultEntry) {
   if (e.sold) return "已售出";
   if (e.issue) return "复核";
+  if (e.pending) return "等待";
   return e.after?.action ?? "等待";
 }
 export function orderResults(
@@ -174,23 +178,34 @@ export function ready(batch: Batch) {
     )
   );
 }
-/** The previous result grid can have gaps from sold/skipped runes. Continue
- * in grid order and retain those cell numbers, independent of warehouse sort. */
+export function batchStage(b: Batch) {
+  if (b.goal) return b.goal;
+  const level =
+    b.entries.find((e) => !e.sold && e.after)?.after?.level ??
+    b.entries.find((e) => e.after)?.after?.level;
+  return level && b.entries.every((e) => e.sold || e.after?.level === level)
+    ? level
+    : null;
+}
 export function nextStage(b: Batch) {
-  const level = b.goal ?? b.entries.find((e) => e.after)?.after?.level;
+  const level = batchStage(b);
   if (
     b.open ||
     b.unexpected ||
     !level ||
-    ![3, 6, 9].includes(level) ||
+    !Number.isInteger(level) ||
+    level < 1 ||
+    level >= 15 ||
     !b.entries.length ||
     b.entries.length > 30 ||
     b.entries.some((e) => !e.sold && e.after?.level !== level)
   )
     return null;
-  return level + 3;
+  return goals.find((n) => n > level) ?? null;
 }
 
+/** The previous result grid can have gaps from sold/skipped runes. Continue
+ * in grid order and retain those cell numbers, independent of warehouse sort. */
 export function carryOptions(
   b: Batch,
   cells: ReturnType<typeof orderResults>,
@@ -206,7 +221,7 @@ export function carryOptions(
         id: e.id,
         position,
         picked:
-          overrides.get(e.id) ?? (g.action === "强化" || g.action === "保留"),
+          overrides.get(e.id) ?? (g.action === "强化" && g.target === goal),
       },
     ];
   });
@@ -225,6 +240,23 @@ export function changes(e: ResultEntry, c: Config) {
     if (old.base === s.base) return [];
     return [name + " " + old.base + " → " + s.base];
   });
+  if (
+    !diffs.length &&
+    e.after.level === 15 &&
+    before.level >= 12 &&
+    e.after.main === before.main &&
+    before.value < e.after.value
+  ) {
+    return (
+      "主属性 " +
+      (c.metrics[before.main]?.name ?? "#" + before.main) +
+      " " +
+      before.value +
+      " → " +
+      e.after.value +
+      "，副属性不变"
+    );
+  }
   return diffs.join(" / ") || "副属性未变";
 }
 export function location(n: number, cols: number) {

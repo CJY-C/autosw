@@ -63,7 +63,7 @@ aside select {
 }
 .stage-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: #eff3f0;
   color: #60766c;
   border-radius: 7px;
@@ -216,7 +216,8 @@ aside select {
 }
 .batch-counts {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 14px 0;
 }
@@ -259,6 +260,9 @@ aside select {
 }
 .result-cell strong {
   font-size: 14px;
+}
+.result-cell strong i {
+  font-style: normal;
 }
 .result-cell.sold {
   color: #7e8d85;
@@ -471,7 +475,7 @@ aside select {
   gap: 4px;
 }
 .compact-review .result-board:has(.result-cell:nth-child(21)) .result-cell {
-  padding: 2px 3px;
+  padding: 1px 3px;
   line-height: 1.12;
 }
 .compact-review
@@ -557,4 +561,25 @@ aside select {
 }
 .compact-review .review .toolbar .sync-label {
   height: auto;
+}
+.compact-review .large-batch .result-board {
+  margin-top: 5px;
+  gap: 3px;
+}
+.compact-review .large-batch .same-target,
+.compact-review .large-batch .sale-location,
+.compact-review .large-batch .carry-choice ~ .brief-roll {
+  display: none;
+}
+.compact-review .large-batch .sale-guide {
+  gap: 3px;
+  padding: 3px 5px;
+  line-height: 1.25;
+}
+.compact-review .large-batch .sale-guide button {
+  padding: 1px 3px;
+  font-size: 11px;
+}
+.compact-review .large-batch .result-cell > span {
+  flex-wrap: nowrap;
 }

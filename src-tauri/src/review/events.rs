@@ -177,8 +177,17 @@ impl Store {
                             !s.open && s.entries.len() == 1 && seen.contains(&s.entries[0].id)
                         })
                         && !b.sessions.iter().any(|s| {
+                            // The same survivors can advance together several
+                            // times. Only suppress a batch of the same results.
                             s.entries.len() == seen.len()
-                                && s.entries.iter().all(|e| seen.contains(&e.id))
+                                && s.entries.iter().all(|e| {
+                                    seen.contains(&e.id)
+                                        && !e.screen
+                                        && e.after
+                                            .as_ref()
+                                            .zip(current.get(e.id.as_str()))
+                                            .is_some_and(|(after, now)| same_stats(after, now))
+                                })
                         });
                     if changed || regroup {
                         received.extend(repeated);

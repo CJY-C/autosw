@@ -22,11 +22,13 @@ fn sample_decisions_and_formula() {
     assert_eq!(p.items.len(), 8);
     let row = |id: &str| config().evaluate(p.items.iter().find(|g| g.id == id).unwrap());
     let first = row("符文-1");
-    assert_eq!(first.action, "保留");
+    assert_eq!(first.action, "出售");
+    assert_eq!(first.potential, None);
+    assert!(first.effective_pct.unwrap() < 85.);
     assert_eq!(first.parts[0], Some(6.));
     assert!((first.score.unwrap() - 10.123076923).abs() < 0.00001);
-    assert_eq!(row("符文-2").action, "强化");
-    assert_eq!(row("符文-2").target, Some(6));
+    assert_eq!(row("符文-2").action, "出售");
+    assert_eq!(row("符文-2").target, None);
     assert_eq!(row("符文-3").action, "出售");
     assert_eq!(row("符文-4").action, "保护");
     assert_eq!(row("符文-5").action, "复核");
@@ -39,6 +41,7 @@ fn sample_decisions_and_formula() {
 #[test]
 fn each_cut_includes_exact_match() {
     let mut c = config();
+    c.high_standard.enabled = false;
     for g in parse(DEMO)
         .unwrap()
         .items
@@ -56,7 +59,7 @@ fn each_cut_includes_exact_match() {
             let m = c.metrics.get_mut(&stat.code).unwrap();
             m.avg = 1.;
             m.weight = cut / stat.base;
-            assert_eq!(c.evaluate(&g).action, "保留");
+            assert_eq!(c.evaluate(&g).action, if art { "保留" } else { "强化" });
             c.metrics.get_mut(&stat.code).unwrap().weight -= 0.01;
             assert_eq!(c.evaluate(&g).action, "出售");
         }
@@ -81,7 +84,7 @@ fn protection_overrides_custom_rules() {
         assert_eq!(
             c.evaluate(&g).action,
             match g.id.as_str() {
-                "符文-3" => "保留",
+                "符文-3" => "强化",
                 "符文-5" => "复核",
                 _ => "保护",
             }

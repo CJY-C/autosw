@@ -6,7 +6,7 @@ use autosw::{
     },
     review::Pick,
     score::{Config, CUTS},
-    storage::{err, Account, Report, Store},
+    storage::{err, Account, Report, RulePreview, Store},
     sync::{self, Activity, Health},
     watcher::{watch, Monitor},
     Result,
@@ -99,6 +99,14 @@ async fn import_file(state: State<'_, App>, path: PathBuf) -> Result<(String, bo
 #[tauri::command]
 async fn report(state: State<'_, App>, account: String, config: Option<Config>) -> Result<Report> {
     state.store()?.report(&account, config)
+}
+#[tauri::command]
+async fn preview_rules(
+    state: State<'_, App>,
+    account: String,
+    config: Config,
+) -> Result<RulePreview> {
+    state.store()?.preview_rules(&account, config)
 }
 #[tauri::command]
 fn mark(state: State<App>, account: String, ids: Vec<String>) -> Result<()> {
@@ -317,6 +325,7 @@ fn main() {
             review_compact,
             import_file,
             report,
+            preview_rules,
             mark,
             export_csv,
             directory,

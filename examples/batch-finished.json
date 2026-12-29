@@ -1,0 +1,7 @@
+{"wizard_id":999000002,"action":"upgrade_runes",
+"runes":[
+  {"rune_id":105,"set_id":4,"class":6,"slot_no":6,"upgrade_curr":15,"extra":5,"pri_eff":[4,63],"sec_eff":[[8,16,0,0],[2,13,0,0],[9,12,0,0],[6,7,0,0]]},
+  {"rune_id":102,"set_id":13,"class":6,"slot_no":6,"upgrade_curr":15,"extra":5,"pri_eff":[4,63],"sec_eff":[[8,6,0,0],[2,40,0,0],[9,4,0,0],[6,5,0,0]]},
+  {"rune_id":101,"set_id":3,"class":6,"slot_no":6,"upgrade_curr":15,"extra":5,"pri_eff":[4,63],"sec_eff":[[8,30,0,0],[2,7,0,0],[9,4,0,0],[6,5,0,0]]}
+],
+"rune_id_list":[101,105,102]}
