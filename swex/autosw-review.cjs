@@ -1,5 +1,5 @@
 // Standalone SWEX external plugin. Install as plugins/AutoSWReview.js.
-// Export only rune results, their ordered IDs and a local health signal.
+// Allowlist only rune changes, equipment IDs and a local health signal.
 // Never serialize a whole event or persist login data. No network or input.
 "use strict";
 const fs = require("node:fs");
@@ -95,6 +95,67 @@ function collect(payload, found, wizard, depth = 0) {
     collect(value, found, wizard, depth + 1);
   }
 }
+function one(raw, wizard) {
+  const runes = new Map();
+  runes.visits = 0;
+  if (!raw?.rune_id) return;
+  collect(raw, runes, wizard);
+  if (!runes.invalid && runes.size === 1) return runes.values().next().value;
+}
+function listed(resp, wizard) {
+  const rows = resp.rune_repurchase_list ?? resp.runes;
+  if (!Array.isArray(rows) || rows.length > 1000) return;
+  const seen = new Set();
+  const list = [];
+  for (const row of rows) {
+    const rune = one(row?.rune ?? row, wizard);
+    if (
+      !rune ||
+      (row.wizard_id != null && String(row.wizard_id) !== wizard) ||
+      seen.has(String(rune.rune_id))
+    )
+      return;
+    seen.add(String(rune.rune_id));
+    list.push({
+      rune,
+      rid: positive(row.rid) ? String(row.rid) : undefined,
+      price: positive(row.price) ? Number(row.price) : undefined,
+    });
+  }
+  return list;
+}
+function equipment(req, resp, command, wizard_id) {
+  const owner = req.unit_id ?? req.occupied_id ?? resp.unit_info?.unit_id;
+  const arena = command === "updateruneequip";
+  if (arena && (Number(req.content_type) !== 1 || Number(req.type) !== 1))
+    return;
+  const equip =
+    command === "equiprune" ? [req.rune_id] : (resp.equip_rune_id_list ?? []);
+  const remove =
+    command === "unequiprune"
+      ? [req.rune_id]
+      : (resp.unequip_rune_id_list ?? []);
+  if (
+    ![equip, remove].every(
+      (a) => Array.isArray(a) && a.length <= 1000 && a.every(positive),
+    ) ||
+    (!equip.length && !remove.length)
+  )
+    return;
+  if (
+    resp.unit_info?.wizard_id != null &&
+    String(resp.unit_info.wizard_id) !== wizard_id
+  )
+    return;
+  return {
+    wizard_id,
+    action: "equip_rune_list",
+    arena,
+    mob_id: positive(owner) ? String(owner) : undefined,
+    equip_rune_id_list: equip.map(String),
+    unequip_rune_id_list: remove.map(String),
+  };
+}
 function event(req, resp) {
   if (
     !req ||
@@ -122,6 +183,53 @@ function event(req, resp) {
     : [];
   const wizard_id = String(req.wizard_id);
   if (resp.wizard_id != null && String(resp.wizard_id) !== wizard_id) return;
+  if (command === "getrunerepurchaselist") {
+    const list = listed(resp, wizard_id);
+    if (list) return { wizard_id, action: "rune_buyback_list", list };
+    return;
+  }
+  if (command === "repurchaserune") {
+    // The purchase record (rid) and the rune ID are unrelated.
+    const rune = one(resp.rune ?? resp.rune_info, wizard_id);
+    if (
+      !rune ||
+      (req.rune_id != null && String(req.rune_id) !== String(rune.rune_id)) ||
+      (req.rid != null && !positive(req.rid))
+    )
+      return;
+    return {
+      wizard_id,
+      action: "repurchase_rune",
+      rune,
+      rid: req.rid != null ? String(req.rid) : undefined,
+    };
+  }
+  if (
+    ["equiprune", "unequiprune", "equiprunelist", "updateruneequip"].includes(
+      command,
+    )
+  )
+    return equipment(req, resp, command, wizard_id);
+  if (
+    command === "updateunitequip" &&
+    resp.EquipRuneList &&
+    !Number(resp.EquipRuneList.ret_code)
+  )
+    return equipment(req, resp.EquipRuneList, "equiprunelist", wizard_id);
+  if (/^amplifyrune(v[0-9]+)?$/.test(command)) {
+    const rune = one(resp.rune, wizard_id);
+    if (rune && String(req.rune_id ?? rune.rune_id) === String(rune.rune_id))
+      return {
+        wizard_id,
+        action: "amplify_rune",
+        rune_id: rune.rune_id,
+        rune,
+        craft_id: positive(req.craft_item_id)
+          ? String(req.craft_item_id)
+          : undefined,
+      };
+    return;
+  }
   const broken =
     !Array.isArray(ids) ||
     order.length !== ids.length ||
@@ -131,7 +239,12 @@ function event(req, resp) {
     /^sellrunes?(?:list)?(?:v\d+)?$/.test(command) &&
     order.length
   ) {
-    return { wizard_id, action: "sell_rune", rune_id_list: order };
+    return {
+      wizard_id,
+      action: "sell_rune",
+      rune_id_list: order,
+      list: resp.rune_repurchase_list ? listed(resp, wizard_id) : undefined,
+    };
   }
   if (
     (!command.includes("rune") && !order.length) ||
@@ -176,7 +289,7 @@ function health(proxy, config) {
     if (!root || root !== config.Config.App.filesPath) {
       root = config.Config.App.filesPath;
       signal = {
-        version: 1,
+        version: 2,
         activity: 0,
         upgrade: 0,
         outcome: "ready",
@@ -216,7 +329,7 @@ function health(proxy, config) {
 module.exports = {
   pluginName: "AutoSWReview",
   pluginDescription:
-    "仅在本地 live 目录输出符文强化和出售结果，供 AutoSW 复评。",
+    "在本机 live 目录记录符文强化、出售、回购、装备和精炼，用于本地复评。",
   defaultConfig: { enabled: false },
   defaultConfigDetails: {},
   init(proxy, config) {

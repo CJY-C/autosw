@@ -62,6 +62,7 @@ export function Results({
   const [adjusting, setAdjusting] = useState(false);
   const [overrides, setOverrides] = useState(new Map<string, boolean>());
   const estimated = b.entries.filter((e) => e.screen).length;
+  const issues = b.entries.filter((e) => !!e.issue && !e.sold).length;
   const { count, total } = summary(b);
   const aligned = latest && ready(b);
   const submitted = !!submission(b);
@@ -129,19 +130,23 @@ export function Results({
         ? "历史批次仅用于查看前后变化。"
         : estimated
           ? "含屏读估算，请逐枚核对属性。收到 SWEX 结果后自动核实。"
-          : !ready(b)
-            ? b.open
-              ? "等待完整结果。按选批顺序占位，集齐后按强化后的属性排序。"
-              : "未集齐结果，请按属性核对。"
-            : verified
-              ? "已核对。保持游戏排序和筛选不变，已售格仍占位。"
-              : tied
-                ? "有 " + tied + " 枚同值，请对照属性或试其他组合。"
-                : order.key === "submitted"
-                  ? submitted
-                    ? "使用 SWEX 请求中的 ID 顺序，游戏结果页可能另有排序。"
-                    : "未收到完整提交顺序，已用本批记录顺序。"
-                  : "按当前组合预排，请对照游戏属性。";
+          : issues
+            ? "有 " +
+              issues +
+              " 枚需复核，已停用按格出售。其他符文可继续查看属性和跟踪。"
+            : !ready(b)
+              ? b.open
+                ? "等待完整结果。按选批顺序占位，集齐后按强化后的属性排序。"
+                : "未集齐结果，请按属性核对。"
+              : verified
+                ? "已核对。保持游戏排序和筛选不变，已售格仍占位。"
+                : tied
+                  ? "有 " + tied + " 枚同值，请对照属性或试其他组合。"
+                  : order.key === "submitted"
+                    ? submitted
+                      ? "使用 SWEX 请求中的 ID 顺序，游戏结果页可能另有排序。"
+                      : "未收到完整提交顺序，已用本批记录顺序。"
+                    : "按当前组合预排，请对照游戏属性。";
   function reorder(next: Order) {
     sort(next);
     confirm("");
@@ -389,7 +394,9 @@ export function Results({
                         ? "手选"
                         : action === "等待" && b.goal
                           ? "待+" + b.goal
-                          : action}
+                          : e.repurchased
+                            ? "已回购"
+                            : action}
                       {action === "强化" && (
                         <i className={goal ? "same-target" : ""}>
                           {" "}

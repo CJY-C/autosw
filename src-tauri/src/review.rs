@@ -13,6 +13,8 @@ use std::{
 };
 
 mod events;
+mod lifecycle;
+pub use lifecycle::SaleView;
 mod stages;
 pub use events::is_event;
 
@@ -72,6 +74,8 @@ pub(crate) struct Book {
     #[serde(default)]
     arrivals: Vec<String>,
     sessions: Vec<Session>,
+    #[serde(default)]
+    ledger: lifecycle::Ledger,
 }
 
 #[derive(Serialize)]
@@ -80,6 +84,7 @@ pub struct Review {
     pub live: usize,
     pub file_ms: u64,
     pub sessions: Vec<BatchView>,
+    pub sales: Vec<SaleView>,
 }
 #[derive(Serialize)]
 pub struct BatchView {
@@ -104,6 +109,7 @@ pub struct ResultView {
     pub issue: Option<String>,
     pub screen: bool,
     pub pending: bool,
+    pub repurchased: bool,
 }
 fn by_id(profile: &Profile) -> HashMap<&str, &Gear> {
     profile
@@ -193,13 +199,27 @@ impl Book {
         self.revision
     }
     pub(crate) fn evaluate(&self, cfg: &Config, g: &Gear) -> Decision {
-        cfg.evaluate_with(
+        let mut d = cfg.evaluate_with(
             g,
             self.trails
                 .get(&g.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
-        )
+        );
+        self.guard(g, &mut d);
+        d
+    }
+    fn guard(&self, g: &Gear, d: &mut Decision) {
+        if self.ledger.holds.contains_key(&g.id) {
+            d.protect(&["冲突待复核".into()])
+        }
+        if self.protected_purchase(&g.id) {
+            if d.action == "出售" {
+                d.protect(&["回购防误售".into()])
+            } else {
+                d.reasons.insert(0, "回购防误售".into());
+            }
+        }
     }
     fn remember(&mut self, sample: &Sample) {
         let (Some(a), Some(b)) = (&sample.before, &sample.after) else {
@@ -238,30 +258,31 @@ impl Book {
         // Older overlays don't contain arrival order.
         p.items.extend(pending.into_values().flatten());
     }
-    pub(crate) fn view(self, cfg: &Config, items: &[Row], marks: &[String]) -> Review {
+    pub(crate) fn view(mut self, cfg: &Config, items: &[Row], marks: &[String]) -> Review {
         let current: HashMap<_, _> = items
             .iter()
             .map(|r| (r.gear.id.as_str(), &r.gear))
             .collect();
         let estimates = self.screen_trails();
+        let batches = std::mem::take(&mut self.sessions);
+        let sales = self.sale_views(cfg);
         let score = |gear: Gear, screen: bool| {
             let history = if screen { &estimates } else { &self.trails };
-            Row {
-                decision: cfg.evaluate_with(
-                    &gear,
-                    history.get(&gear.id).map(Vec::as_slice).unwrap_or_default(),
-                ),
-                gear,
-            }
+            let mut decision = cfg.evaluate_with(
+                &gear,
+                history.get(&gear.id).map(Vec::as_slice).unwrap_or_default(),
+            );
+            self.guard(&gear, &mut decision);
+            Row { decision, gear }
         };
         let mut sessions = Vec::new();
-        for b in self.sessions {
+        for b in batches {
             let mut entries = vec![];
             for e in b.entries {
                 let missing = e.waiting_for(b.goal);
                 let mut issue = e.issue;
                 let cur = current.get(e.id.as_str()).copied();
-                if !e.sold {
+                if !e.sold && !issue.as_deref().is_some_and(|r| r.starts_with("冲突")) {
                     // Older versions stored intermediate progress as an error.
                     if missing && issue.as_deref() == Some("尚未到达目标档位") {
                         issue = None;
@@ -273,7 +294,7 @@ impl Book {
                     } else if let (Some(after), Some(g)) = (&e.after, cur) {
                         if !same_stats(g, after) && (!e.screen || g.level >= after.level) {
                             issue = Some("已有更新的属性，勿按此记录出售".into())
-                        } else if !g.protected.is_empty() || !g.warnings.is_empty() {
+                        } else if !g.batch_allowed() || !g.warnings.is_empty() {
                             issue = Some(
                                 [g.protected.join("、"), g.warnings.join("、")]
                                     .into_iter()
@@ -293,6 +314,7 @@ impl Book {
                 }
                 entries.push(ResultView {
                     pending: b.open && missing,
+                    repurchased: e.sold && cur.is_some(),
                     id: e.id,
                     position: e.position,
                     before: e.before.map(|g| score(g, e.screen)),
@@ -324,6 +346,7 @@ impl Book {
             live: self.overlay.len(),
             file_ms: self.last_live.max(self.baseline),
             sessions,
+            sales,
         }
     }
     fn push(&mut self, source: &str, goal: Option<i64>, entries: Vec<Sample>) {
@@ -387,6 +410,7 @@ impl Book {
         modified: u64,
     ) -> Result<()> {
         self.check_screen_profile(next, modified);
+        let resolved = self.reconcile_inventory(next, modified);
         if let Some(prev) = previous {
             self.apply(prev);
             let old = by_id(prev);
@@ -397,7 +421,11 @@ impl Book {
                     (Some(a), Some(b)) => {
                         same_identity(a, b) && (a.level < b.level || same_rolls(a, b))
                     }
-                    _ => false,
+                    _ => self
+                        .ledger
+                        .sales
+                        .get(id)
+                        .is_some_and(|s| s.restored == Some(modified)),
                 },
             );
             for g in next.items.iter().filter(|g| g.kind == "符文") {
@@ -407,7 +435,11 @@ impl Book {
                 {
                     return Err(format!("{} 等级回退，请使用最新完整导出", g.id));
                 }
+                if resolved.contains(&g.id) {
+                    continue;
+                }
                 if let Some(a) = old.get(g.id.as_str()).filter(|a| a.level < g.level) {
+                    self.release_on_upgrade(&g.id);
                     entries.push(Sample {
                         id: g.id.clone(),
                         before: Some((*a).clone()),
@@ -489,7 +521,7 @@ impl Store {
             let g = &row.gear;
             if g.stars != 6
                 || !g.warnings.is_empty()
-                || !g.protected.is_empty()
+                || !g.batch_allowed()
                 || !positions.insert(p.position)
                 || p.position == 0
                 || !ids.insert(&p.id)

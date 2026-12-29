@@ -217,9 +217,9 @@ impl Store {
                 || !(1..=s.entries.len()).contains(&p.position)
                 || g.stars != 6
                 || !same_identity(&actual.gear, g)
-                || !actual.gear.protected.is_empty()
+                || !actual.gear.batch_allowed()
                 || !actual.gear.warnings.is_empty()
-                || !g.protected.is_empty()
+                || !g.batch_allowed()
                 || !g.warnings.is_empty()
                 || report.marks.contains(&p.id)
                 || !matches!(row.decision.action.as_str(), "强化" | "出售")

@@ -203,6 +203,10 @@ fn plan_review(
     state.store()?.plan_review(&account, revision, goal, &picks)
 }
 #[tauri::command]
+fn release_buyback(state: State<App>, account: String, id: String, revision: u64) -> Result<()> {
+    state.store()?.release_buyback(&account, &id, revision)
+}
+#[tauri::command]
 fn stop_review(state: State<App>, account: String, number: u64) -> Result<()> {
     state.store()?.stop_review(&account, number)
 }
@@ -330,6 +334,7 @@ fn main() {
             record_screen,
             advance_review,
             stop_review,
+            release_buyback,
             save_review_plugin,
             install_review_plugin,
             screen_start,

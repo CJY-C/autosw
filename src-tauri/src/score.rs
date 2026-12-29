@@ -453,7 +453,13 @@ impl Config {
             target: target.filter(|_| action == "强化"),
             cut,
         };
-        decision.protect(&g.protected);
+        if g.kind == "符文" && g.batch_allowed() && decision.action == "强化" {
+            if !g.protected.is_empty() {
+                decision.reasons.insert(0, "已锁定，仅可跟踪强化".into());
+            }
+        } else {
+            decision.protect(&g.protected);
+        }
         decision
     }
 }

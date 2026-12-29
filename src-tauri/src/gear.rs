@@ -26,6 +26,10 @@ pub struct Gear {
     pub value: f64,
     pub innate: Option<(i64, f64)>,
     pub subs: Vec<Stat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arena_owner: Option<String>,
     pub protected: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -261,9 +265,19 @@ impl Context {
             value,
             innate,
             subs,
+            owner: id(&v["occupied_id"])
+                .or_else(|| id(&v["unit_id"]))
+                .map(|n| n.to_string()),
+            arena_owner: None,
             protected,
             warnings,
         })
+    }
+}
+
+impl Gear {
+    pub fn batch_allowed(&self) -> bool {
+        self.protected.iter().all(|reason| reason == "已锁定或标记")
     }
 }
 
@@ -292,14 +306,41 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
         let inventory = data[key]
             .as_array()
             .ok_or_else(|| format!("缺少完整仓库 {key}"))?;
-        let mut add = |v: &Value, used| -> Result<()> {
-            let mut gear = ctx.parse(v, used)?;
+        let mut arena = HashMap::new();
+        if let Some(rows) = data[format!("world_arena_{singular}_equip_list")].as_array() {
+            for entry in rows {
+                if let (Some(gear), Some(owner)) = (
+                    id(&entry[field]).or_else(|| id(&entry["rid"])),
+                    id(&entry["occupied_id"]).or_else(|| id(&entry["unit_id"])),
+                ) {
+                    if arena.insert(gear, owner).is_some_and(|old| old != owner) {
+                        return Err("RTA 同一装备出现多个归属，请更新整仓".into());
+                    }
+                }
+            }
+        }
+        let mut add = |v: &Value, unit: Option<&Value>| -> Result<()> {
+            let mut gear = ctx.parse(v, unit.is_some())?;
+            if let Some(owner) = unit.and_then(|u| id(&u["unit_id"])) {
+                if gear.owner.as_ref().is_some_and(|s| *s != owner.to_string()) {
+                    return Err("普通装备归属与魔灵不符".into());
+                }
+                gear.owner = Some(owner.to_string());
+            }
+            gear.arena_owner = id(&v[field])
+                .or_else(|| id(&v["rid"]))
+                .and_then(|n| arena.get(&n))
+                .map(ToString::to_string);
             if let Some(&index) = positions.get(&gear.id) {
                 let prev = &mut items[index];
                 for reason in &prev.protected {
                     if !gear.protected.contains(reason) {
                         gear.protected.push(reason.clone())
                     }
+                }
+                gear.owner = gear.owner.or_else(|| prev.owner.clone());
+                if prev.owner.is_none() {
+                    prev.owner = gear.owner.clone();
                 }
                 prev.protected = gear.protected.clone();
                 if *prev != gear {
@@ -312,7 +353,7 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
             Ok(())
         };
         for v in inventory {
-            add(v, false)?
+            add(v, None)?
         }
         for unit in units {
             if !unit.is_object() {
@@ -320,7 +361,7 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
             }
             if let Some(v) = unit.get(key) {
                 for entry in v.as_array().ok_or("已装备列表异常")? {
-                    add(entry, true)?
+                    add(entry, Some(unit))?
                 }
             }
         }
@@ -366,6 +407,8 @@ pub(crate) fn event_rune(v: &Value, previous: Option<&Gear>) -> Result<Gear> {
         return Err("强化结果缺少等级、主属性或副属性".into());
     }
     if let Some(old) = previous {
+        gear.owner = gear.owner.or_else(|| old.owner.clone());
+        gear.arena_owner = old.arena_owner.clone();
         for reason in &old.protected {
             if !gear.protected.contains(reason) {
                 gear.protected.push(reason.clone())

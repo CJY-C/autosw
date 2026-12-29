@@ -11,6 +11,7 @@ import {
   fields,
   planFor,
   validOrder,
+  restoredResultOrder,
   orderLabel,
   directOrder,
   distinctSchemes,
@@ -36,7 +37,8 @@ export function useOrder(
   const [value, update] = useState<Order>(() => {
     try {
       const o = JSON.parse(localStorage.getItem(key) ?? "null") as Order | null;
-      if (o && validOrder(o, kind === "results", statCodes(c))) return o;
+      if (o && validOrder(o, kind === "results", statCodes(c)))
+        return kind === "results" ? restoredResultOrder(o) : o;
     } catch {
       /* Local storage can be disabled by the WebView host. */
     }

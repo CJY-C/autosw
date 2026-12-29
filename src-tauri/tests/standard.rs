@@ -31,6 +31,8 @@ fn rune(level: i64, lines: &[(i64, i64)]) -> Gear {
                 converted: false,
             })
             .collect(),
+        owner: None,
+        arena_owner: None,
         protected: vec![],
         warnings: vec![],
     }

@@ -66,11 +66,16 @@ export const initialOrder: Order = {
   scheme: "A",
 };
 export const resultOrder: Order = {
-  key: "submitted",
+  key: "level",
   desc: false,
   stat: 8,
   scheme: "D",
 };
+export function restoredResultOrder(o: Order): Order {
+  return o.key === "submitted" || o.key === "sequence"
+    ? { ...o, key: "level", desc: false }
+    : o;
+}
 export const keys = {
   acquired: "获得顺序",
   stat: "副属性",
@@ -183,6 +188,8 @@ export type Filter = StatRange & {
   extra: StatRange[];
   includeInnate: boolean;
   hideEquipped: boolean;
+  hideRta?: boolean;
+  hideMax?: boolean;
 };
 export const noFilter: Filter = {
   group: "",
@@ -208,7 +215,9 @@ function match(g: Row, f: Filter) {
     (f.slots.length && !f.slots.includes(g.slot)) ||
     (f.origin !== "all" && !!g.ancient !== (f.origin === "ancient")) ||
     (f.main && g.main !== f.main) ||
-    (f.hideEquipped && g.protected.includes("已装备"))
+    (f.hideEquipped && g.protected.includes("已装备")) ||
+    (f.hideRta && g.protected.includes("RTA 装备")) ||
+    (f.hideMax && g.level === 15)
   )
     return false;
   const satisfies = ({ sub, min, max }: StatRange) => {
@@ -342,7 +351,7 @@ export function trackable(g: Row, goal: number, marks: Set<string>) {
     g.kind === "符文" &&
     g.stars === 6 &&
     !marks.has(g.id) &&
-    !g.protected.length &&
+    g.protected.every((p) => p === "已锁定或标记") &&
     !g.warnings.length &&
     g.level < goal &&
     ["强化", "出售"].includes(g.action)
@@ -396,6 +405,7 @@ export function ready(batch: Batch) {
     batch.entries.every(
       (e) =>
         !e.screen &&
+        !e.issue &&
         received(e, batch.goal) &&
         (!batch.goal || e.after?.level === batch.goal),
     )

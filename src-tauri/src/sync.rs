@@ -122,7 +122,7 @@ fn pulse(root: &Path) -> Option<Pulse> {
     }
     let p: Pulse = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let now = millis(SystemTime::now());
-    (p.version == 1
+    ((1..=2).contains(&p.version)
         && p.time <= now + 1000
         && now.saturating_sub(p.time) <= 30_000
         && p.upgrade <= p.activity

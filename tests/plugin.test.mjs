@@ -179,3 +179,67 @@ test("batch result containers may change without losing grid order or leaking ot
   );
   assert.equal(read().length, 2);
 });
+test("buyback is distinct from browsing and sales; keep only the whitelisted rune and price", (t) => {
+  const { fire, read, on, signal } = init(t);
+  on();
+  const rune = { ...batch.runes[0], token: "private" };
+  const row = { rune, rid: 777, price: 3232, note: "private" };
+  fire(
+    { command: "SellRune", rune_id_list: [rune.rune_id] },
+    { rune_repurchase_list: [row] },
+  );
+  fire({ command: "GetRuneRepurchaseList" }, { rune_repurchase_list: [row] });
+  fire({ command: "RepurchaseRune", rid: 777 }, { rune });
+  fire({ command: "RepurchaseRune", rid: 777 }, { rune, ret_code: 1 });
+  fire({ command: "RepurchaseRune", rune_id: 7 }, { rune });
+  fire(
+    { command: "RepurchaseRune", rid: 777 },
+    { rune: { ...rune, wizard_id: 6 } },
+  );
+  const all = read();
+  assert.equal(signal().version, 2);
+  assert.deepEqual(
+    all.map((o) => o.action),
+    ["sell_rune", "rune_buyback_list", "repurchase_rune"],
+  );
+  assert.equal(all[1].list[0].price, 3232);
+  assert.equal(all[2].rid, "777");
+  assert.equal(all[2].rune.rune_id, rune.rune_id);
+  assert.ok(!JSON.stringify(all).includes("private"));
+});
+test("equip and unequip write separate ordinary and world arena changes", (t) => {
+  const { fire, read, on } = init(t);
+  on();
+  fire({ command: "EquipRune", unit_id: 44, rune_id: 21 });
+  fire({ command: "UnequipRune", rune_id: 21 });
+  fire(
+    { command: "UpdateRuneEquip", content_type: 1, type: 1, occupied_id: 99 },
+    { equip_rune_id_list: [11], unequip_rune_id_list: [12] },
+  );
+  fire(
+    { command: "UpdateRuneEquip", content_type: 2, type: 1, occupied_id: 99 },
+    { equip_rune_id_list: [21] },
+  );
+  fire(
+    { command: "EquipRuneList" },
+    {
+      unit_info: { unit_id: 23, name: "private" },
+      equip_rune_id_list: [],
+      unequip_rune_id_list: [33],
+    },
+  );
+  fire(
+    { command: "AmplifyRune_v2", craft_item_id: 77 },
+    { rune: batch.runes[0] },
+  );
+  const all = read();
+  assert.equal(all.length, 5);
+  assert.deepEqual(
+    all.map((e) => e.mob_id),
+    ["44", undefined, "99", "23", undefined],
+  );
+  assert.equal(all[2].arena, true);
+  assert.deepEqual(all[1].unequip_rune_id_list, ["21"]);
+  assert.ok(!JSON.stringify(all).includes("private"));
+  assert.equal(all[4].action, "amplify_rune");
+});

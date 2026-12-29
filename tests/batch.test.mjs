@@ -22,6 +22,7 @@ import {
   validOrder,
   orderLabel,
   resultOrder,
+  restoredResultOrder,
   submission,
   summary,
   trackable,
@@ -352,14 +353,16 @@ test("sets follow game order, ties can use quality, source or either ID directio
       [8],
     ),
   );
-  assert.ok(!validOrder(resultOrder, false, [8]));
+  assert.equal(resultOrder.key, "level");
+  assert.ok(!validOrder({ ...resultOrder, key: "submitted" }, false, [8]));
   assert.ok(validOrder(resultOrder, true, [8]));
 });
 test("request order keeps planned cells intact and suggests only consistent pre-upgrade orders", () => {
   const b = batch();
   b.submitted = b.entries.map((e) => e.id).reverse();
   const items = b.entries.map((e) => e.after).reverse();
-  const results = orderResults(b, resultOrder);
+  const submissionOrder = { ...resultOrder, key: "submitted" };
+  const results = orderResults(b, submissionOrder);
   assert.deepEqual(
     results.map((x) => x.entry.id),
     b.submitted,
@@ -375,7 +378,7 @@ test("request order keeps planned cells intact and suggests only consistent pre-
   b.submitted[0] = b.submitted[1];
   assert.equal(submission(b), null);
   assert.deepEqual(
-    orderResults(b, resultOrder).map((x) => x.entry.id),
+    orderResults(b, submissionOrder).map((x) => x.entry.id),
     b.entries.map((e) => e.id),
   );
   assert.equal(matchingSchemes(b, items, initialOrder), null);
@@ -431,4 +434,37 @@ test("arrows skip all equivalent visible rankings, including nonadjacent presets
     cycleScheme(next, false, 1, () => "same"),
     null,
   );
+});
+test("result default migrates the old SWEX key while retaining the selected tie-breakers", () => {
+  const b = batch();
+  const key = { ...resultOrder, key: "submitted", scheme: "A" };
+  b.submitted = b.entries.map((e) => e.id).reverse();
+  assert.deepEqual(restoredResultOrder(key), { ...initialOrder, scheme: "A" });
+  assert.equal(resultOrder.desc, false);
+  const cells = orderResults(b, resultOrder);
+  assert.deepEqual(
+    cells.map((x) => x.entry.id),
+    ["符文-11", "符文-10", "符文-9", "符文-8", "符文-4", "符文-1"],
+  );
+  b.entries[0].issue = "冲突";
+  assert.equal(ready(b), false);
+  assert.equal(verdict(b.entries[0]), "复核");
+  assert.equal(carryOptions(b, cells, new Map()).picks.length, 4);
+});
+test("batch visibility removes equipped runes before positioning and distinguishes locked from worn", () => {
+  const rows = [
+    row(12, 9, 0, { protected: ["已装备"] }),
+    row(9, 10, 0, { protected: ["RTA 装备"] }),
+    row(8, 12, 0, { protected: ["已锁定或标记"] }),
+    row(1, 7, 0, { level: 15 }),
+  ];
+  const grid = warehouse(
+    rows,
+    { ...noFilter, hideEquipped: true, hideRta: true, hideMax: true },
+    initialOrder,
+  );
+  assert.equal(grid.length, 1);
+  assert.equal(grid[0].position, 1);
+  assert.ok(candidate(grid[0].g, 12, new Set()));
+  assert.equal(warehouse(rows, noFilter, initialOrder).length, 4);
 });

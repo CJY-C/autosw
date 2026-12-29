@@ -277,6 +277,13 @@ impl Store {
             high: totals(true),
         })
     }
+    pub(crate) fn saved_config(&self, account: &str) -> Result<Config> {
+        self.get(&format!("config:{account}"))?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(err)
+            .map(Option::unwrap_or_default)
+    }
     pub fn report(&self, account: &str, config: Option<Config>) -> Result<Report> {
         let (p, book, marks) = self.inventory(account)?;
         let key = format!("config:{account}");

@@ -5,6 +5,7 @@ import { Inspect } from "./inspect";
 import { Button } from "./button";
 import { Report } from "./types";
 import { summary } from "./batch";
+import { Buyback } from "./review/buyback";
 import { Results } from "./review/results";
 import { Warehouse } from "./review/warehouse";
 import { SyncPanel } from "./review/sync";
@@ -40,6 +41,7 @@ export function ReviewPage({
   const [results, setResults] = useState(
     !!latest?.open || (!!arrival && arrival === latest?.number),
   );
+  const [receipts, sales] = useState(false);
   const [history, choose] = useState(0);
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
@@ -76,6 +78,7 @@ export function ReviewPage({
   const selected = batches.find((x) => x.number === history) ?? latest;
   useEffect(() => {
     if (latest && (latest.open || arrival === latest.number)) {
+      sales(false);
       setResults(true);
       choose(0);
       document.querySelector("main")?.scrollTo(0, 0);
@@ -100,21 +103,33 @@ export function ReviewPage({
         {compact ? <b className="compact-title">复评</b> : null}
         <div className="switch-review">
           <button
-            className={!results ? "active" : ""}
-            onClick={() => setResults(false)}
+            className={!receipts && !results ? "active" : ""}
+            onClick={() => {
+              sales(false);
+              setResults(false);
+            }}
           >
             符文仓库
           </button>
           <button
-            className={results ? "active" : ""}
-            onClick={() => setResults(true)}
+            className={!receipts && results ? "active" : ""}
+            onClick={() => {
+              sales(false);
+              setResults(true);
+            }}
           >
             强化结果
             {latest?.open &&
               " " + summary(latest).count + "/" + latest.entries.length}
           </button>
+          <button
+            className={receipts ? "active" : ""}
+            onClick={() => sales(true)}
+          >
+            回购
+          </button>
         </div>
-        {results && !!latest && (
+        {!receipts && results && !!latest && (
           <select
             value={selected.number}
             aria-label="选择批次"
@@ -174,7 +189,22 @@ export function ReviewPage({
           batch={latest}
         />
       </SyncPanel>
-      <div hidden={!results}>
+      {receipts && (
+        <Buyback
+          r={r}
+          busy={busy}
+          release={(id) =>
+            run(() =>
+              invoke("release_buyback", {
+                account,
+                id,
+                revision: r.review.revision,
+              }),
+            )
+          }
+        />
+      )}
+      <div hidden={receipts || !results}>
         {selected ? (
           <Results
             account={account}
@@ -216,7 +246,7 @@ export function ReviewPage({
           </section>
         )}
       </div>
-      <div hidden={results}>
+      <div hidden={receipts || results}>
         <Warehouse
           account={account}
           r={r}

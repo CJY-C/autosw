@@ -14,6 +14,7 @@ export type Health = {
   live: Receipt | null;
   upgrade: Receipt | null;
   pulse: {
+    version?: number;
     time: number;
     activity: number;
     upgrade: number;
@@ -84,6 +85,10 @@ export function syncMessage(h: Health, batch?: Batch, now = Date.now()) {
     if (h.plugin === "different") return "插件版本不同，未收到自检";
     return "插件已保存，请重启 SWEX 并勾选 AutoSWReview";
   }
+  if (p.version === 1)
+    return h.plugin === "current"
+      ? "新版插件已保存，请重启 SWEX 启用回购同步"
+      : "旧版插件未同步回购，请更新 AutoSWReview";
   if (!p.activity) return "插件已连接，等待 SWEX 收到游戏事件";
   if (start && (!u || u.time < start)) {
     if (live && live.time >= start) return "已收到其他增量，本批还没有强化文件";

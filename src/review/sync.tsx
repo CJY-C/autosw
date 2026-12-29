@@ -76,7 +76,10 @@ export function SyncPanel({
     }
   }
   const needsFolder = !monitoring || (health && health.root !== "root");
-  const install = health && !health.pulse && health.plugin !== "current";
+  const install =
+    health &&
+    (!health.pulse || health.pulse.version === 1) &&
+    health.plugin !== "current";
   const message =
     error ||
     (!monitoring

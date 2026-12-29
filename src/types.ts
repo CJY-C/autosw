@@ -31,6 +31,8 @@ export type Row = {
   ancient?: boolean;
   id: string;
   kind: string;
+  owner?: string;
+  arena_owner?: string;
   protected: string[];
   warnings: string[];
   group: string;
@@ -77,6 +79,7 @@ export type ResultEntry = {
   before: Row | null;
   after: Row | null;
   sold: boolean;
+  repurchased?: boolean;
   issue: string | null;
   screen: boolean;
 };
@@ -113,12 +116,24 @@ export type Config = {
   >;
   rules: Rule[];
 };
+export type Sale = {
+  at: number;
+  row: Row;
+  advice: string;
+  listed: number | null;
+  price: number | null;
+  restored: number | null;
+  guard: boolean;
+  count: number;
+  conflict: string | null;
+};
 export type Report = {
   review: {
     revision: number;
     live: number;
     file_ms: number;
     sessions: Batch[];
+    sales: Sale[];
   };
   items: Row[];
   config: Config;

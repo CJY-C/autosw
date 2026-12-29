@@ -64,10 +64,24 @@ function cellLabel(g: Row, marked: boolean) {
 export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
   const c = r.config;
   const [order, setOrder] = useOrder(account, "warehouse", c, initialOrder);
-  const [f, set] = useState<Filter>(noFilter);
+  const [filterState, set] = useState<Filter>(noFilter);
   const [view, highlight] = useState<View>("全部");
   const [choosing, enable] = useState(false);
   const [advanced, expand] = useState(false);
+  const [includeMax, keepMax] = useState(true);
+  const [keepRta, showRta] = useState(false);
+  const f = useMemo(
+    () =>
+      choosing
+        ? {
+            ...filterState,
+            hideEquipped: true,
+            hideRta: !keepRta,
+            hideMax: !includeMax,
+          }
+        : filterState,
+    [choosing, includeMax, keepRta, filterState],
+  );
   const revision = r.review.revision;
   const marks = useMemo(() => new Set(r.marks), [r.marks]);
   const cells = useMemo(
@@ -190,7 +204,7 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
     go(0);
     show("");
     highlight("全部");
-    set({ ...f, ...change });
+    set({ ...filterState, ...change });
   }
   function extra(i: number, change: Partial<StatRange>) {
     filter({
@@ -269,6 +283,9 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
           disabled={open}
           onClick={() => {
             enable(!choosing);
+            go(0);
+            show("");
+            compare(undefined);
             highlight("全部");
             check([]);
           }}
@@ -341,6 +358,7 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
             <label>
               <input
                 type="checkbox"
+                disabled={choosing}
                 checked={f.hideEquipped}
                 onChange={(e) => filter({ hideEquipped: e.target.checked })}
               />{" "}
@@ -406,6 +424,31 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
       </div>
       {choosing && !open && (
         <>
+          <div className="toolbar batch-visibility">
+            <small>选批已隐藏装备中的符文</small>
+            <label>
+              <input
+                type="checkbox"
+                checked={keepRta}
+                onChange={(e) => {
+                  showRta(e.target.checked);
+                  filter({});
+                }}
+              />{" "}
+              显示仅 RTA 装备（占位）
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={includeMax}
+                onChange={(e) => {
+                  keepMax(e.target.checked);
+                  filter({});
+                }}
+              />{" "}
+              显示 +15（占位）
+            </label>
+          </div>
           <div className="toolbar review-tools">
             <select
               value={goal}

@@ -9,12 +9,12 @@ use crate::{
 use serde_json::Value;
 use std::collections::HashSet;
 
-fn positive(v: &Value) -> Option<u64> {
+pub(super) fn positive(v: &Value) -> Option<u64> {
     v.as_u64()
         .or_else(|| v.as_str()?.parse().ok())
         .filter(|x| *x > 0 && *x <= i64::MAX as u64)
 }
-fn rune_id(v: &Value) -> Result<String> {
+pub(super) fn rune_id(v: &Value) -> Result<String> {
     positive(v)
         .map(|n| format!("符文-{n}"))
         .ok_or_else(|| "事件缺少有效符文 ID".into())
@@ -39,6 +39,9 @@ pub fn is_event(v: &Value) -> bool {
             "upgrade_rune"
                 | "upgrade_runes"
                 | "sell_rune"
+                | "repurchase_rune"
+                | "rune_buyback_list"
+                | "unequip_rune"
                 | "equip_rune"
                 | "equip_rune_list"
                 | "convert_rune"
@@ -65,6 +68,12 @@ impl Store {
         b.apply(&mut p);
         let current = by_id(&p);
         let action = v["action"].as_str().ok_or("缺少事件类型")?;
+        let at = positive(&v["timestamp"])
+            .filter(|t| *t >= 1_000_000_000_000 && *t <= modified.saturating_add(1000))
+            .unwrap_or(modified);
+        if at < b.baseline && modified.saturating_sub(at) > 1500 {
+            return Ok((account, false));
+        }
         let mut changed = false;
         match action {
             "upgrade_rune" | "upgrade_runes" | "new_rune" => {
@@ -79,6 +88,7 @@ impl Store {
                 let mut received = vec![];
                 let mut repeated = vec![];
                 let mut conflict = false;
+                let mut isolated = vec![];
                 let mut seen = HashSet::new();
                 let mut original = Vec::new();
                 for value in raw {
@@ -93,7 +103,34 @@ impl Store {
                     {
                         return Err("账号与符文归属不一致".into());
                     }
-                    if b.overlay.get(&id) == Some(&None) {
+                    if b.stale_change(&id, at) {
+                        conflict = true;
+                        continue;
+                    }
+                    if b.overlay.get(&id) == Some(&None) || b.sold(&id).is_some() {
+                        let before = b.sold(&id).cloned().or_else(|| {
+                            b.sessions
+                                .iter()
+                                .flat_map(|s| s.entries.iter())
+                                .filter(|e| e.id == id && e.sold)
+                                .find_map(|e| e.after.clone())
+                        });
+                        let reported = gear::event_rune(value, before.as_ref())?;
+                        if action != "new_rune"
+                            && !(raw.len() == 1
+                                && before.as_ref().is_some_and(|a| {
+                                    same_stats(a, &reported) || a.level > reported.level
+                                }))
+                        {
+                            if let Some(sample) = b.quarantine(
+                                before,
+                                reported,
+                                at,
+                                "已售出，未确认回购，请核对回购结果或最新整仓",
+                            ) {
+                                isolated.push(sample);
+                            }
+                        }
                         conflict = true;
                         continue;
                     }
@@ -104,10 +141,29 @@ impl Store {
                     let mut g = gear::event_rune(value, old)?;
                     let issue = match old {
                         Some(a) if !same_identity(a, &g) => {
-                            return Err("同 ID 符文身份变化，已拒绝整批，请更新完整档案".into())
+                            if let Some(sample) = b.quarantine(
+                                Some(a.clone()),
+                                g,
+                                at,
+                                "同一编号的套装或身份变化，请核对最新整仓",
+                            ) {
+                                isolated.push(sample);
+                            }
+                            conflict = true;
+                            continue;
                         }
                         Some(a) if a.level >= g.level => {
                             if !same_stats(a, &g) {
+                                if a.level == g.level || raw.len() > 1 {
+                                    if let Some(sample) = b.quarantine(
+                                        Some(a.clone()),
+                                        g,
+                                        at,
+                                        "等级或同档属性冲突，请更新整仓",
+                                    ) {
+                                        isolated.push(sample);
+                                    }
+                                }
                                 conflict = true;
                             } else if raw.len() > 1 {
                                 // A native LiveSync event may precede the matching
@@ -155,23 +211,27 @@ impl Store {
                             after: Some(g.clone()),
                             position: None,
                             sold: false,
-                            issue,
+                            issue: issue.clone(),
                             screen: false,
                         });
                     }
                     if old.is_none() {
                         b.arrivals.push(id.clone());
                     }
+                    if action != "new_rune" && issue.is_none() {
+                        b.release_on_upgrade(&id);
+                    }
                     b.overlay.insert(id, Some(g));
                     changed = true;
-                }
-                if conflict && changed {
-                    return Err("批次含已售出或冲突的属性，未更新，请同步完整档案".into());
                 }
                 for sample in &received {
                     b.remember(sample)
                 }
-                if !repeated.is_empty() && !conflict {
+                if !isolated.is_empty() {
+                    received.extend(isolated);
+                    changed = true;
+                }
+                if !repeated.is_empty() && (!conflict || changed) {
                     let regroup = !changed
                         && repeated
                             .iter()
@@ -206,6 +266,30 @@ impl Store {
                 } else {
                     original
                 };
+                if conflict && !received.is_empty() && received.len() != order.len() {
+                    // Preserve a known conflict's position when another event
+                    // for the rest of the batch was delivered later.
+                    for id in &order {
+                        if received.iter().any(|e| &e.id == id) {
+                            continue;
+                        }
+                        if let Some(h) = b.ledger.holds.get(id) {
+                            received.push(Sample {
+                                id: id.clone(),
+                                position: None,
+                                before: b
+                                    .sold(id)
+                                    .cloned()
+                                    .or_else(|| current.get(id.as_str()).copied().cloned()),
+                                after: Some(h.candidate.clone()),
+                                sold: false,
+                                issue: Some(h.reason.clone()),
+                                screen: false,
+                            });
+                        }
+                    }
+                }
+                let incomplete = conflict && !received.is_empty() && received.len() != order.len();
                 received.sort_by_key(|e| order.iter().position(|id| id == &e.id));
                 b.update(
                     if action == "upgrade_rune" {
@@ -215,6 +299,11 @@ impl Store {
                     },
                     received,
                 );
+                if incomplete {
+                    if let Some(s) = b.sessions.first_mut() {
+                        s.unexpected = true;
+                    }
+                }
                 // Native events can finish a planned batch just before the
                 // plugin supplies the request list. Attach it only to this
                 // exact result set, even when there is no new roll.
@@ -243,39 +332,83 @@ impl Store {
                 }
             }
             "sell_rune" => {
+                let cfg = self.saved_config(&account)?;
                 for id in ids(&v["rune_id_list"])? {
-                    if !current.contains_key(id.as_str()) {
+                    if let Some(g) = current.get(id.as_str()) {
+                        changed |= b.sell(g, at, &cfg);
+                    }
+                }
+                if v.get("list").is_some() {
+                    changed |= b.listing(&v["list"], &account, at, false, &current)?;
+                }
+            }
+            "rune_buyback_list" => changed = b.listing(&v["list"], &account, at, true, &current)?,
+            "repurchase_rune" => changed = b.repurchase(v, &account, at, &current)?,
+            "equip_rune" | "unequip_rune" | "equip_rune_list" => {
+                let list = |v: &Value| {
+                    if v.as_array().is_some_and(Vec::is_empty) {
+                        Ok(vec![])
+                    } else {
+                        ids(v)
+                    }
+                };
+                let (added, removed) = match action {
+                    "equip_rune" => (vec![rune_id(&v["rune_id"])?], vec![]),
+                    "unequip_rune" => (vec![], vec![rune_id(&v["rune_id"])?]),
+                    _ => (
+                        list(&v["equip_rune_id_list"])?,
+                        v.get("unequip_rune_id_list")
+                            .map(list)
+                            .transpose()?
+                            .unwrap_or_default(),
+                    ),
+                };
+                let arena = v["arena"].as_bool().unwrap_or(false);
+                let owner = positive(&v["mob_id"])
+                    .or_else(|| positive(&v["unit_info"]["unit_id"]))
+                    .map(|n| n.to_string());
+                let label = if arena { "RTA 装备" } else { "已装备" };
+                for (id, on) in removed
+                    .iter()
+                    .filter(|id| !added.contains(id))
+                    .map(|id| (id, false))
+                    .chain(added.iter().map(|id| (id, true)))
+                {
+                    let Some(original) = current.get(id.as_str()) else {
+                        continue;
+                    };
+                    let key = format!("{arena}:{id}");
+                    if b.ledger.equipment.get(&key).is_some_and(|t| *t > at)
+                        || b.stale_change(id, at)
+                    {
                         continue;
                     }
-                    changed = true;
-                    b.trails.remove(&id);
-                    b.arrivals.retain(|key| key != &id);
-                    b.overlay.insert(id.clone(), None);
-                    for session in &mut b.sessions {
-                        for e in &mut session.entries {
-                            if e.id == id {
-                                e.sold = true
-                            }
+                    let mut g = (**original).clone();
+                    let target = if arena {
+                        &mut g.arena_owner
+                    } else {
+                        &mut g.owner
+                    };
+                    if on {
+                        if owner.is_some() || !g.protected.iter().any(|s| s == label) {
+                            *target = owner.clone();
                         }
-                        if session.open && !session.pending() {
-                            session.open = false
+                        if !g.protected.iter().any(|s| s == label) {
+                            g.protected.push(label.into())
                         }
+                    } else {
+                        *target = None;
+                        g.protected.retain(|s| s != label);
+                    }
+                    if g != **original {
+                        b.ledger.equipment.insert(key, at);
+                        b.overlay.insert(id.clone(), Some(g));
+                        changed = true;
                     }
                 }
             }
-            "equip_rune" | "equip_rune_list" | "amplify_rune" | "convert_rune"
-            | "reappraise_rune" => {
-                let keys = if action == "equip_rune_list" {
-                    if v["equip_rune_id_list"]
-                        .as_array()
-                        .is_some_and(Vec::is_empty)
-                    {
-                        return Ok((account, false));
-                    }
-                    ids(&v["equip_rune_id_list"])?
-                } else {
-                    vec![rune_id(v.get("rune_id").unwrap_or(&v["rune"]["rune_id"]))?]
-                };
+            "amplify_rune" | "convert_rune" | "reappraise_rune" => {
+                let keys = { vec![rune_id(v.get("rune_id").unwrap_or(&v["rune"]["rune_id"]))?] };
                 for id in keys {
                     if let Some(g) = current.get(id.as_str()) {
                         if action == "amplify_rune" && v["rune"].is_object() {
@@ -309,11 +442,7 @@ impl Store {
                             }
                         }
                         let mut g = (*g).clone();
-                        let reason = if action.starts_with("equip_") {
-                            "已装备"
-                        } else {
-                            "属性已调整，请同步完整档案"
-                        };
+                        let reason = "属性已调整，请同步完整档案";
                         if !g.protected.iter().any(|s| s == reason) {
                             g.protected.push(reason.into());
                             b.overlay.insert(id, Some(g));
@@ -328,6 +457,7 @@ impl Store {
             _ => return Ok((account, false)),
         }
         if changed {
+            b.prune_sales();
             b.last_live = b.last_live.max(modified);
             self.save_book(&account, &mut b)?
         }

@@ -73,7 +73,11 @@ export function Focus({
           )}
         </div>
         {entry?.sold ? (
-          <p>已收到出售记录，保留原格位。</p>
+          <p>
+            {entry.repurchased
+              ? "已售后回购，当前属性见仓库。"
+              : "已收到出售记录，保留原格位。"}
+          </p>
         ) : entry?.issue ? (
           <p className="caution">{entry.issue}</p>
         ) : entry?.pending && entry.after ? (
