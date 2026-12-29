@@ -52,6 +52,9 @@ struct Session {
     #[serde(default)]
     unexpected: bool,
     entries: Vec<Sample>,
+    // Never overwrite the grid order chosen by the user with the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    submitted: Vec<String>,
     #[serde(default)]
     previous: Option<u64>,
 }
@@ -66,6 +69,8 @@ pub(crate) struct Book {
     trails: BTreeMap<String, Vec<Gear>>,
     revision: u64,
     overlay: BTreeMap<String, Option<Gear>>,
+    #[serde(default)]
+    arrivals: Vec<String>,
     sessions: Vec<Session>,
 }
 
@@ -73,6 +78,7 @@ pub(crate) struct Book {
 pub struct Review {
     pub revision: u64,
     pub live: usize,
+    pub file_ms: u64,
     pub sessions: Vec<BatchView>,
 }
 #[derive(Serialize)]
@@ -85,6 +91,7 @@ pub struct BatchView {
     pub open: bool,
     pub unexpected: bool,
     pub entries: Vec<ResultView>,
+    pub submitted: Vec<String>,
     pub previous: Option<u64>,
 }
 #[derive(Serialize)]
@@ -125,6 +132,20 @@ fn same_stats(a: &Gear, b: &Gear) -> bool {
         && a.subs.iter().all(|s| b.subs.contains(s))
 }
 
+// A new stone can replace a smaller bonus without changing a single raw
+// roll. Preserve the prior milestone observations in that case.
+fn same_rolls(a: &Gear, b: &Gear) -> bool {
+    same_identity(a, b)
+        && a.level == b.level
+        && a.value == b.value
+        && a.subs.len() == b.subs.len()
+        && a.subs.iter().all(|x| {
+            b.subs
+                .iter()
+                .any(|y| x.code == y.code && x.base == y.base && x.converted == y.converted)
+        })
+}
+
 // A changed grind, conversion, missing stat or second change at a single
 // milestone is not evidence of a normal power-up. Never recommend selling it.
 fn issue(a: &Gear, b: &Gear) -> Option<String> {
@@ -144,7 +165,7 @@ fn issue(a: &Gear, b: &Gear) -> Option<String> {
             return Some("原副属性消失".into());
         };
         if old.grind != new.grind || old.converted != new.converted || new.base < old.base {
-            return Some("同时发生研磨、转换或数值回退".into());
+            return Some("同时发生精炼、转换或数值回退".into());
         }
         changes += usize::from(new.base > old.base);
     }
@@ -209,6 +230,12 @@ impl Book {
             Some(None) => false,
             None => true,
         });
+        for id in &self.arrivals {
+            if let Some(Some(g)) = pending.remove(id) {
+                p.items.push(g);
+            }
+        }
+        // Older overlays don't contain arrival order.
         p.items.extend(pending.into_values().flatten());
     }
     pub(crate) fn view(self, cfg: &Config, items: &[Row], marks: &[String]) -> Review {
@@ -288,12 +315,14 @@ impl Book {
                 open: b.open,
                 unexpected: b.unexpected,
                 previous: b.previous,
+                submitted: b.submitted,
                 entries,
             });
         }
         Review {
             revision: self.revision,
             live: self.overlay.len(),
+            file_ms: self.last_live.max(self.baseline),
             sessions,
         }
     }
@@ -316,6 +345,7 @@ impl Book {
                 unexpected: false,
                 entries,
                 previous: None,
+                submitted: vec![],
             },
         );
         self.sessions.truncate(12);
@@ -365,7 +395,7 @@ impl Book {
             self.trails.retain(
                 |id, _| match (old.get(id.as_str()), present.get(id.as_str())) {
                     (Some(a), Some(b)) => {
-                        same_identity(a, b) && (a.level < b.level || same_stats(a, b))
+                        same_identity(a, b) && (a.level < b.level || same_rolls(a, b))
                     }
                     _ => false,
                 },
@@ -397,6 +427,7 @@ impl Book {
         self.baseline = modified;
         self.last_live = 0;
         self.overlay.clear();
+        self.arrivals.clear();
         Ok(())
     }
 }
@@ -437,6 +468,15 @@ impl Store {
         if picks.is_empty() || picks.len() > LIMIT || !matches!(goal, 3 | 6 | 9 | 12 | 15) {
             return Err("请选择同一目标档位的 1 至 30 枚符文".into());
         }
+        // Each new slot may begin on a fresh eight-column row. Compute an
+        // upper bound from the full inventory before any local filters.
+        let mut counts = BTreeMap::<i64, usize>::new();
+        for r in report.items.iter().filter(|r| r.gear.kind == "符文") {
+            *counts.entry(r.gear.slot).or_default() += 1;
+        }
+        let last_position = counts
+            .values()
+            .fold(0usize, |n, count| n.div_ceil(8) * 8 + count);
         let mut entries = vec![];
         let mut positions = HashSet::new();
         let mut ids = HashSet::new();
@@ -453,7 +493,7 @@ impl Store {
                 || !positions.insert(p.position)
                 || p.position == 0
                 || !ids.insert(&p.id)
-                || p.position > report.items.len()
+                || p.position > last_position
                 || g.kind != "符文"
                 || !matches!(row.decision.action.as_str(), "强化" | "出售")
                 || g.level >= goal
@@ -502,7 +542,7 @@ impl Store {
         &self,
         account: &str,
         revision: u64,
-        reading: &crate::automation::vision::Reading,
+        reading: &crate::screen::vision::Reading,
     ) -> Result<Identified> {
         let report = self.report(account, None)?;
         if report.review.revision != revision {

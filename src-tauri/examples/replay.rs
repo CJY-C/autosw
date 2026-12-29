@@ -1,5 +1,5 @@
 //! Read normalized PNG and OCR pairs locally. No capture, input or database.
-use autosw::automation::vision::{Frame, H, W};
+use autosw::screen::vision::{Frame, H, W};
 use std::{fs, io::BufReader, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let words = serde_json::from_slice(&fs::read(path.with_extension("json"))?)?;
         let frame = Frame { rgb, words };
-        println!("{}  {}", path.display(), frame.summary());
+        println!("{}  {}", path.display(), frame.review_status());
     }
     Ok(())
 }

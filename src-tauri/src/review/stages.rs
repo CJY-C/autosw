@@ -1,7 +1,7 @@
 //! Keep the next stage local to the reviewed batch. A screen reading can
 //! inform another review, but must never become inventory or authorize input.
 use super::{issue, same_identity, same_stats, Book, Gear, Pick, Sample, Store, LIMIT};
-use crate::{automation::vision::Reading, gear::Profile, Result};
+use crate::{gear::Profile, screen::vision::Reading, Result};
 use std::collections::{BTreeMap, HashSet};
 
 impl Book {

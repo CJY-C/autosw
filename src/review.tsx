@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Pin, PinOff } from "lucide-react";
+import { Minimize2, Maximize2 } from "lucide-react";
 import { Inspect } from "./inspect";
 import { Button } from "./button";
-import { Report, Row } from "./types";
+import { Report } from "./types";
 import { summary } from "./batch";
 import { Results } from "./review/results";
 import { Warehouse } from "./review/warehouse";
@@ -14,6 +14,9 @@ type Props = {
   account: string;
   r: Report;
   monitoring: boolean;
+  arrival: number;
+  wake: boolean;
+  changeWake: (value: boolean) => void;
   folder: string | null;
   refresh: () => Promise<boolean>;
   rules: () => void;
@@ -24,6 +27,9 @@ export function ReviewPage({
   r,
   account,
   monitoring,
+  arrival,
+  wake,
+  changeWake,
   folder,
   refresh,
   rules,
@@ -31,9 +37,10 @@ export function ReviewPage({
 }: Props) {
   const batches = r.review.sessions;
   const latest = batches[0];
-  const [results, setResults] = useState(!!latest);
+  const [results, setResults] = useState(
+    !!latest?.open || (!!arrival && arrival === latest?.number),
+  );
   const [history, choose] = useState(0);
-  const [seen, record] = useState<Row[]>([]);
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
   const [compact, setCompact] = useState(false);
@@ -52,7 +59,7 @@ export function ReviewPage({
       );
     };
   }, [compact]);
-  async function pin() {
+  async function toggleSize() {
     if (compact) {
       setCompact(false);
       return;
@@ -68,13 +75,12 @@ export function ReviewPage({
   }
   const selected = batches.find((x) => x.number === history) ?? latest;
   useEffect(() => {
-    if (latest) {
+    if (latest && (latest.open || arrival === latest.number)) {
       setResults(true);
-      record([]);
       choose(0);
       document.querySelector("main")?.scrollTo(0, 0);
     }
-  }, [latest?.number]);
+  }, [latest?.number, arrival]);
   async function run(job: () => Promise<unknown>, update = true) {
     if (busy) return;
     lock(true);
@@ -97,7 +103,7 @@ export function ReviewPage({
             className={!results ? "active" : ""}
             onClick={() => setResults(false)}
           >
-            全仓选批
+            符文仓库
           </button>
           <button
             className={results ? "active" : ""}
@@ -124,17 +130,25 @@ export function ReviewPage({
         )}
         {!compact && (
           <Button variant="ghost" onClick={rules}>
-            调整止损线
+            筛选规则
           </Button>
         )}
-        <Button className="ml-auto" variant="outline" onClick={pin}>
+        <label className="wake-setting ml-auto">
+          <input
+            type="checkbox"
+            checked={wake}
+            onChange={(e) => changeWake(e.target.checked)}
+          />{" "}
+          收齐时聚焦
+        </label>
+        <Button variant="outline" onClick={toggleSize}>
           {compact ? (
             <>
-              <PinOff /> 恢复窗口
+              <Maximize2 /> 恢复窗口
             </>
           ) : (
             <>
-              <Pin /> 精简置顶
+              <Minimize2 /> 小窗
             </>
           )}
         </Button>
@@ -151,23 +165,21 @@ export function ReviewPage({
         batch={latest}
         live={r.review.live}
         choose={chooseFolder}
-      />
-      <Inspect
-        c={r.config}
-        revision={r.review.revision}
-        account={account}
-        seen={seen}
-        record={record}
-        refresh={refresh}
-        batch={latest}
-      />
+      >
+        <Inspect
+          c={r.config}
+          revision={r.review.revision}
+          account={account}
+          refresh={refresh}
+          batch={latest}
+        />
+      </SyncPanel>
       <div hidden={!results}>
         {selected ? (
           <Results
             account={account}
             key={selected.number}
             batch={selected}
-            seen={selected === latest ? seen : []}
             c={r.config}
             latest={selected === latest}
             busy={busy}
@@ -195,10 +207,11 @@ export function ReviewPage({
           <section className="text-center !py-12">
             <h2>等待第一次强化</h2>
             <p className="my-3">
-              可先在全仓选批，或直接导入强化后的同账号完整档案。
+              在游戏里批量强化后，SWEX
+              会把结果送到这里。也可以先在符文仓库选批。
             </p>
             {!compact && (
-              <Button onClick={() => setResults(false)}>全仓选批</Button>
+              <Button onClick={() => setResults(false)}>符文仓库</Button>
             )}
           </section>
         )}

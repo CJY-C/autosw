@@ -9,12 +9,9 @@ import { badge } from "./list";
 type Status = {
   account: string;
   running: boolean;
-  paused: boolean;
   message: string;
-  mode: string;
   reading: unknown;
   review_quote?: { count: number; goal: number; cost: number } | null;
-  stage: string;
 };
 type Identified = { row: Row; provisional: boolean };
 type Props = {
@@ -22,44 +19,23 @@ type Props = {
   revision: number;
   c: Config;
   batch?: Batch;
-  seen: Row[];
-  record: (f: (s: Row[]) => Row[]) => void;
   refresh: () => Promise<boolean>;
 };
 
-export function Inspect({
-  account,
-  revision,
-  c,
-  batch,
-  seen,
-  record,
-  refresh,
-}: Props) {
+export function Inspect({ account, revision, c, batch, refresh }: Props) {
   const [running, setRunning] = useState(false);
   const [status, update] = useState<Status>();
   const [error, fail] = useState("");
   const [lookup, show] = useState<Identified>();
   const [note, tell] = useState("");
-  const stop = () => invoke("auto_control", { op: "stop_inspect" });
+  const stop = () => invoke("screen_stop");
   async function start() {
     fail("");
     tell("");
     update(undefined);
     show(undefined);
     try {
-      await invoke("auto_start", {
-        request: {
-          account,
-          ids: [],
-          budget: 0,
-          floor: 0,
-          advanced: false,
-          exact: false,
-          mode: "Inspect",
-          debug: false,
-        },
-      });
+      await invoke("screen_start", { account });
       setRunning(true);
     } catch (e) {
       fail(String(e));
@@ -71,9 +47,9 @@ export function Inspect({
     let timer: number;
     async function check() {
       try {
-        const next = await invoke<Status>("auto_status");
+        const next = await invoke<Status>("screen_status");
         if (!alive) return;
-        if (next.mode !== "Inspect" || next.account !== account) {
+        if (next.account !== account) {
           setRunning(false);
           return;
         }
@@ -99,10 +75,7 @@ export function Inspect({
   }, [running, account]);
   // Avoid repeating a lookup per frame. A new event revision triggers a fresh match.
   const reading =
-    running && status?.reading && !status.paused
-      ? JSON.stringify(status.reading)
-      : "";
-  const result = status?.stage === "批量结果";
+    running && status?.reading ? JSON.stringify(status.reading) : "";
   useEffect(() => {
     let alive = true;
     tell("");
@@ -117,19 +90,6 @@ export function Inspect({
         if (!alive) return;
         show(hit);
         const g = hit.row;
-        if (
-          result &&
-          batch?.entries.some(
-            (e) =>
-              e.id === g.id &&
-              !e.sold &&
-              (e.after?.level === g.level || batch.goal === g.level),
-          )
-        ) {
-          record((rows) =>
-            rows.some((s) => s.id === g.id) ? rows : [...rows, g],
-          );
-        }
         if (hit.provisional && batch?.open && batch.goal === g.level) {
           const changed = await invoke<boolean>("record_screen", {
             account,
@@ -146,8 +106,8 @@ export function Inspect({
     return () => {
       alive = false;
     };
-  }, [reading, result, revision, account, batch?.number, record]);
-  const quote = running && !status?.paused ? status?.review_quote : null;
+  }, [reading, revision, account, batch?.number]);
+  const quote = running ? status?.review_quote : null;
   const remaining = batch?.entries.filter(
     (e) => !e.sold && (!e.after || e.after.level < (batch.goal ?? 0)),
   ).length;
@@ -174,26 +134,17 @@ export function Inspect({
           </Button>
         )}
         <p className="mr-auto">
-          {error ||
-            note ||
-            (status?.paused && running ? "当前暂停" : status?.message) ||
-            "可直接读取游戏详情 · F12 停止"}
+          {error || note || status?.message || "可直接读取游戏详情 · F12 停止"}
         </p>
-        {batch && seen.length > 0 && (
-          <Button variant="ghost" onClick={() => record(() => [])}>
-            清空读取顺序 {seen.length}/{batch.entries.length}
-          </Button>
-        )}
         <details>
           <summary>读屏说明</summary>
           <p>
             需安装 Windows 简体中文
-            OCR。开启后切回游戏，在符文详情、强化窗口或批量结果逐格停留。切到助手自动暂停，回到游戏继续。窗口移动、F12
+            OCR。开启后切回游戏，在符文详情、强化窗口或批量结果停留。切到助手自动暂停，回到游戏继续。窗口移动、F12
             或 30 分钟后停止，不发送输入或保存截图。
           </p>
           <p>
-            校准整批时，从结果第 1
-            格起按行依次打开。只记录两帧一致、匹配唯一的本批下一档属性。估算可接续下档，保存在本地复评记录，整仓数据以
+            仅核对单枚属性，不参与仓库排序。只记录两帧一致、匹配唯一的本批下一档属性。估算可接续下档，保存在本地复评记录，整仓数据以
             SWEX 为准。
           </p>
         </details>
@@ -202,11 +153,6 @@ export function Inspect({
         <p role="alert" className="caution">
           游戏数量或档位不符，请先核对。助手还在等 {remaining} 枚升到 +
           {batch.goal}。
-        </p>
-      )}
-      {!!seen.length && (
-        <p className="wide-only">
-          按首次识别排序　{seen.map((g) => g.id.split("-").at(-1)).join(" → ")}
         </p>
       )}
       {lookup && (

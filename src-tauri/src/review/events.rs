@@ -1,6 +1,6 @@
 //! Normalize the two local SWEX file formats. An event is accepted
 //! atomically only after every identity and the optional ID order agree.
-use super::{by_id, issue, same_identity, same_stats, Sample, LIMIT};
+use super::{by_id, issue, same_identity, same_rolls, same_stats, Sample, LIMIT};
 use crate::{
     gear::{self, Profile},
     storage::{err, Store},
@@ -159,6 +159,9 @@ impl Store {
                             screen: false,
                         });
                     }
+                    if old.is_none() {
+                        b.arrivals.push(id.clone());
+                    }
                     b.overlay.insert(id, Some(g));
                     changed = true;
                 }
@@ -212,6 +215,32 @@ impl Store {
                     },
                     received,
                 );
+                // Native events can finish a planned batch just before the
+                // plugin supplies the request list. Attach it only to this
+                // exact result set, even when there is no new roll.
+                if action == "upgrade_runes" && v.get("rune_id_list").is_some() && !conflict {
+                    if let Some(batch) = b.sessions.first_mut().filter(|s| {
+                        !s.open
+                            && !s.unexpected
+                            && s.submitted.is_empty()
+                            && s.entries.len() == order.len()
+                            && s.entries.iter().all(|e| {
+                                seen.contains(&e.id)
+                                    && !e.screen
+                                    && !e.sold
+                                    && e.after.as_ref().is_some_and(|g| {
+                                        s.goal.is_none_or(|n| g.level == n)
+                                            && b.overlay
+                                                .get(&e.id)
+                                                .and_then(Option::as_ref)
+                                                .is_some_and(|now| same_stats(g, now))
+                                    })
+                            })
+                    }) {
+                        batch.submitted = order;
+                        changed = true;
+                    }
+                }
             }
             "sell_rune" => {
                 for id in ids(&v["rune_id_list"])? {
@@ -220,6 +249,7 @@ impl Store {
                     }
                     changed = true;
                     b.trails.remove(&id);
+                    b.arrivals.retain(|key| key != &id);
                     b.overlay.insert(id.clone(), None);
                     for session in &mut b.sessions {
                         for e in &mut session.entries {
@@ -248,6 +278,36 @@ impl Store {
                 };
                 for id in keys {
                     if let Some(g) = current.get(id.as_str()) {
+                        if action == "amplify_rune" && v["rune"].is_object() {
+                            let raw = &v["rune"];
+                            if raw
+                                .get("rune_id")
+                                .map(rune_id)
+                                .transpose()?
+                                .is_some_and(|v| v != id)
+                                || raw.get("wizard_id").is_some_and(|x| {
+                                    positive(x).is_none_or(|n| n.to_string() != account)
+                                })
+                            {
+                                return Err("精炼结果与符文或账号不符".into());
+                            }
+                            // SWEX LiveSync may include the complete rune. An
+                            // old stone cannot undo a later, stronger one.
+                            if let Ok(next) = gear::event_rune(raw, Some(g)) {
+                                if same_rolls(g, &next) {
+                                    let downgrade = g.subs.iter().any(|old| {
+                                        next.subs
+                                            .iter()
+                                            .any(|s| s.code == old.code && s.grind < old.grind)
+                                    });
+                                    if !downgrade && *g != &next {
+                                        b.overlay.insert(id, Some(next));
+                                        changed = true;
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
                         let mut g = (*g).clone();
                         let reason = if action.starts_with("equip_") {
                             "已装备"

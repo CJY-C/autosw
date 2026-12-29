@@ -1,7 +1,5 @@
-use crate::{storage::err, Result};
-use base64::prelude::*;
+use crate::Result;
 use serde::{Deserialize, Serialize};
-use std::io::Cursor;
 
 // Coordinates are in units of 1/1036 of client height. The inventory is
 // right-aligned and the power-up modal is centred.
@@ -19,10 +17,6 @@ pub struct Frame {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Page {
-    Sets,
-    MainStat,
-    Number,
-    Search,
     Grid,
     Detail,
     Upgrade,
@@ -59,33 +53,6 @@ impl Frame {
         }
         Ok(Self { rgb, words: vec![] })
     }
-    pub fn png(&self, stride: usize) -> Result<Vec<u8>> {
-        let mut data = vec![];
-        let mut out = vec![];
-        for row in self.rgb.chunks_exact(W * 3).step_by(stride) {
-            for p in row.chunks_exact(3).step_by(stride) {
-                data.extend_from_slice(p)
-            }
-        }
-        let mut e = png::Encoder::new(
-            Cursor::new(&mut out),
-            W.div_ceil(stride) as u32,
-            H.div_ceil(stride) as u32,
-        );
-        e.set_color(png::ColorType::Rgb);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header()
-            .map_err(err)?
-            .write_image_data(&data)
-            .map_err(err)?;
-        Ok(out)
-    }
-    pub fn preview(&self) -> Result<String> {
-        Ok(format!(
-            "data:image/png;base64,{}",
-            BASE64_STANDARD.encode(self.png(2)?)
-        ))
-    }
     pub fn region(&self, l: i32, t: i32, r: i32, b: i32) -> String {
         let mut words: Vec<_> = self
             .words
@@ -113,16 +80,6 @@ impl Frame {
         r > 145 && g > 90 && (r as i32 - b as i32) > 48
     }
     pub fn page(&self) -> Page {
-        if self.region(624, 187, 924, 252) == "副属性详细搜索"
-            && self.region(1040, 738, 1240, 806) == "重置"
-            && self.region(665, 784, 887, 852) == "确认"
-            && self.gold(667, 804)
-        {
-            if self.number_overlay() {
-                return Page::Number;
-            }
-            return Page::Search;
-        }
         if self.region(640, 112, 900, 194).contains("符文强化")
             && self.region(377, 656, 601, 718).contains("强化费用")
             && self.region(463, 736, 694, 815) == "强化"
@@ -137,19 +94,6 @@ impl Frame {
             && self.gold(1505, 370)
         {
             return Page::Detail;
-        }
-        if self.region(447, 775, 676, 832).contains("选择多个符文")
-            && self.region(398, 308, 508, 368) == "全部"
-            && self.region(1040, 696, 1155, 760) == "无形"
-        {
-            return Page::Sets;
-        }
-        if self.gold(970, 346)
-            && self.gold(986, 191)
-            && self.region(1000, 218, 1220, 277) == "全部"
-            && self.region(1250, 558, 1475, 621) == "效果命中"
-        {
-            return Page::MainStat;
         }
         if self.region(985, 8, 1224, 78) == "符文管理"
             && self.region(953, 80, 1130, 133).contains("主属性")
@@ -210,9 +154,17 @@ fn stat(s: &str) -> Option<(i64, i64)> {
     ))
 }
 impl Reading {
+    fn named(&self, g: &Gear) -> bool {
+        let name = format!("{}符文({})", g.group, g.slot);
+        self.title == name
+            || g.ancient
+                && ["远古", "古代"]
+                    .iter()
+                    .any(|prefix| self.title.strip_prefix(prefix) == Some(name.as_str()))
+    }
     pub fn matches(&self, g: &Gear) -> bool {
         if g.kind != "符文"
-            || self.title != format!("{}符文({})", g.group, g.slot)
+            || !self.named(g)
             || self.level != g.level
             || self.main != (g.main, g.value as i64)
         {
@@ -228,7 +180,7 @@ impl Reading {
         stats == self.lines
     }
     pub fn upgraded(&self, g: &Gear, target: i64) -> Option<Gear> {
-        if self.title != format!("{}符文({})", g.group, g.slot)
+        if !self.named(g)
             || self.level != target
             || self.main.0 != g.main
             || self.main.1 <= g.value as i64
@@ -267,13 +219,6 @@ impl Reading {
         }
         (changes == 1 && self.matches(&next)).then_some(next)
     }
-}
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Quote {
-    pub rune: Reading,
-    pub goal: i64,
-    pub cost: u64,
-    pub balance: u64,
 }
 impl Frame {
     pub fn reading(&self) -> Option<Reading> {
@@ -330,221 +275,7 @@ impl Frame {
             lines,
         })
     }
-    pub fn quote(&self) -> Option<Quote> {
-        // Blue Mana Stone icons must be present at both the cost and balance.
-        if !self.mana_icon(531, 650, 641, 722) || !self.mana_icon(1000, 730, 1190, 801) {
-            return None;
-        }
-        if self.page() != Page::Upgrade {
-            return None;
-        }
-        let goal = self.region(510, 477, 640, 543);
-        Some(Quote {
-            rune: self.reading()?,
-            goal: amount(goal.strip_prefix('+')?)? as i64,
-            cost: amount(&self.region(611, 658, 810, 717))?,
-            balance: amount(&self.region(1091, 737, 1287, 806))?,
-        })
-    }
-    pub fn inventory_count(&self) -> Option<usize> {
-        self.counts().map(|(_, total)| total)
-    }
-    fn counts(&self) -> Option<(usize, usize)> {
-        let s = self.region(1298, 421, 1454, 477);
-        let (a, b) = s.split_once('/')?;
-        let visible = if a == "0" { 0 } else { amount(a)? as usize };
-        let total = amount(b)? as usize;
-        (visible <= total).then_some((visible, total))
-    }
-    // Find the repeated bands of six star icons. A partial row is never clicked.
-    pub fn cells(&self) -> Vec<(i32, i32)> {
-        let mut cells = vec![];
-        if self.page() != Page::Grid {
-            return cells;
-        }
-        for col in 0..8 {
-            let x = 744 + col * 102;
-            let mut start = None;
-            for y in 484..997 {
-                let mut hits = 0;
-                for u in x - 41..x + 41 {
-                    let (r, g, b) = self.pixel(u, y);
-                    if r > 195 && ((g > 148 && b < 137) || (b > 149 && g < 158)) {
-                        hits += 1
-                    }
-                }
-                if hits >= 28 {
-                    start.get_or_insert(y);
-                } else if let Some(top) = start.take() {
-                    if (4..=16).contains(&(y - top)) && top <= 939 {
-                        let center = (top + y) / 2 + 31;
-                        // A star row must have a dark outline and a gold/brown rune below.
-                        if (x - 32..x + 33)
-                            .filter(|&u| self.pixel(u, center).0 < 164)
-                            .count()
-                            >= 15
-                        {
-                            cells.push((x as i32, center as i32));
-                            discard_duplicate(&mut cells);
-                        }
-                    }
-                }
-            }
-        }
-        // The orange edge of an empty cell can look like a line of stars.
-        // Short lists never scroll. Validate both the row centre and the
-        // item index against the filtered count. Long lists may be between
-        // rows while scrolling, so infer their vertical offset by consensus.
-        let aligned = |y: i32, anchor: i32| {
-            let phase = (2 * (y - anchor)).rem_euclid(205);
-            phase.min(205 - phase) <= 12
-        };
-        if let Some((n, _)) = self.counts().filter(|(n, _)| *n <= 40) {
-            cells.retain(|&(x, y)| {
-                let row = (2 * (y - 533) + 102).div_euclid(205);
-                let column = (x - 744) / 102;
-                aligned(y, 533) && row >= 0 && row * 8 + column < n as i32
-            });
-        } else if let Some((_, anchor)) = cells
-            .iter()
-            .copied()
-            .max_by_key(|&(_, anchor)| cells.iter().filter(|(_, y)| aligned(*y, anchor)).count())
-        {
-            cells.retain(|&(_, y)| aligned(y, anchor));
-        }
-        cells.sort_by_key(|&(x, y)| (y / 15, x));
-        cells
-    }
-    pub fn grid_key(&self) -> Vec<u8> {
-        (497..982)
-            .step_by(12)
-            .flat_map(|y| (712..1504).step_by(12).map(move |x| self.pixel(x, y).0))
-            .collect()
-    }
 }
-fn discard_duplicate(cells: &mut Vec<(i32, i32)>) {
-    let n = cells.len();
-    if n >= 2 && cells[n - 2].0 == cells[n - 1].0 && cells[n - 1].1 - cells[n - 2].1 < 82 {
-        cells.pop();
-    }
-}
-
-impl Frame {
-    pub fn candidate(&self, (x, y): (i32, i32), zero_only: bool) -> bool {
-        let mut brown = 0;
-        let mut white = 0;
-        for dy in 19..39 {
-            for dx in 18..38 {
-                let (r, g, b) = self.pixel((x + dx) as usize, (y + dy) as usize);
-                if r > g && g > b && r > 90 && r as i32 - b as i32 > 40 {
-                    brown += 1;
-                }
-                let (r, g, b) = self.pixel((x - dx) as usize, (y + dy) as usize);
-                if r > 186 && g > 186 && b > 186 {
-                    white += 1;
-                }
-            }
-        }
-        brown >= 340 && (!zero_only || white < 15)
-    }
-    fn mana_icon(&self, l: usize, t: usize, r: usize, b: usize) -> bool {
-        (t..b)
-            .step_by(2)
-            .flat_map(|y| (l..r).step_by(2).map(move |x| self.pixel(x, y)))
-            .filter(|&(r, g, b)| b > 150 && b.saturating_sub(r) > 80 && g > 55)
-            .take(30)
-            .count()
-            == 30
-    }
-    pub fn balance(&self) -> Option<u64> {
-        if !self.mana_icon(1000, 730, 1190, 801) {
-            return None;
-        }
-        let value = self.region(1091, 737, 1287, 806);
-        if value == "0" {
-            Some(0)
-        } else {
-            amount(&value)
-        }
-    }
-    pub fn quality(&self) -> Option<i64> {
-        match self.region(1360, 77, 1540, 129).as_str() {
-            "传说" => Some(5),
-            "英雄" => Some(4),
-            "稀有" => Some(3),
-            "魔法" => Some(2),
-            "普通" => Some(1),
-            _ => None,
-        }
-    }
-}
-impl Frame {
-    pub fn same_destination(&self, fresh: &Frame, x: i32, y: i32) -> bool {
-        let mut changed = 0;
-        for j in y - 24..y + 24 {
-            for i in x - 30..x + 30 {
-                let (a, b, c) = self.pixel(i as usize, j as usize);
-                let (d, e, f) = fresh.pixel(i as usize, j as usize);
-                if a.abs_diff(d).max(b.abs_diff(e)).max(c.abs_diff(f)) > 30 {
-                    changed += 1
-                }
-            }
-        }
-        changed < 110
-            && (y != 770
-                || (260..1300).step_by(5).all(|i| {
-                    (380..805)
-                        .step_by(5)
-                        .filter(|&j| self.pixel(i, j).0.abs_diff(fresh.pixel(i, j).0) > 48)
-                        .count()
-                        < 5
-                }))
-    }
-}
-
-impl Frame {
-    pub fn summary(&self) -> String {
-        match self.page() {
-            Page::Sets => "套装选择".into(),
-            Page::MainStat => "主属性选择".into(),
-            Page::Number => "副属性数值输入".into(),
-            Page::Search => "副属性详细搜索".into(),
-            Page::Unknown => "未知界面 · 请检查简体中文 OCR、窗口比例及弹窗遮挡".into(),
-            Page::Grid => format!(
-                "符文管理 · 可见 {} 格 · 仓库 {}",
-                self.cells().len(),
-                self.inventory_count()
-                    .map(|n| n.to_string())
-                    .unwrap_or("未识别".into())
-            ),
-            Page::Detail | Page::Upgrade => {
-                let Some(reading) = self.reading() else {
-                    return "详情不完整，无法识别全部属性".into();
-                };
-                let name = format!(
-                    "{} +{} · {} 项属性",
-                    reading.title,
-                    reading.level,
-                    reading.lines.len()
-                );
-                if self.page() == Page::Detail {
-                    return name;
-                }
-                self.quote()
-                    .map(|q| {
-                        format!(
-                            "{name} → +{} · 费用 {} · 余额 {}",
-                            q.goal, q.cost, q.balance
-                        )
-                    })
-                    .unwrap_or(format!("{name} · 报价未识别"))
-            }
-        }
-    }
-}
-
-// Isolated from the pages used for input. A result popup can be inspected
-// without ever turning its controls into click targets.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReviewQuote {
     pub count: u64,
@@ -588,7 +319,7 @@ impl Frame {
         "正在等符文详情或批量结果".into()
     }
     /// The upgrade and sell buttons in a selected batch are dimmed. Never
-    /// classify them as interactive buttons for the input controller.
+    /// rely on their tint to identify a selected detail pane.
     pub fn review_detail(&self) -> Option<Reading> {
         self.reading().or_else(|| {
             if !self.region(981, 5, 1440, 75).contains("符文(")

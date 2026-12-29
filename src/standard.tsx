@@ -99,7 +99,7 @@ export function RuneStandard({
           />{" "}
           启用高标准
         </label>
-        <p>未满级选强化或出售。+12 决定是否升满，+15 才给出保留建议。</p>
+        <p>+12 决定是否升满。+15 达标保留，不达标建议出售。</p>
       </div>
       {preview?.error && (
         <p role="alert" className="alert error">
@@ -154,7 +154,7 @@ export function RuneStandard({
       {h.enabled ? (
         <>
           <p>
-            通过基础评分和止损检查后，下列三项满足任一即可。均按研磨前数值计算，+12
+            通过基础评分和止损检查后，下列条件满足其一即可。前三项按精炼前数值计算，+12
             至 +15 使用同一门槛。
           </p>
           <div className="standard-row">
@@ -233,6 +233,51 @@ export function RuneStandard({
             </div>
           </div>
           <div className="standard-row">
+            <b>满精炼</b>
+            <div>
+              <div className="toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={h.use_grind}
+                    onChange={(e) => {
+                      h.use_grind = e.target.checked;
+                      update();
+                    }}
+                  />{" "}
+                  允许 +12 至 +15 按满精炼潜力达标
+                </label>
+                {h.use_grind && (
+                  <>
+                    <label>
+                      速度 ≥{" "}
+                      {input(
+                        "满精炼速度",
+                        h.grind_speed,
+                        (v) => (h.grind_speed = v),
+                        37,
+                      )}
+                    </label>
+                    <label>
+                      或至少 3 条有效，效率 ≥{" "}
+                      {input(
+                        "满精炼效率",
+                        h.grind_pct,
+                        (v) => (h.grind_pct = v),
+                        200,
+                      )}{" "}
+                      %
+                    </label>
+                  </>
+                )}
+              </div>
+              <small>
+                按已有副属性和对应精炼石理论上限计算，效率沿用精炼前的分母，可超过
+                100%。不假设持有精炼石，不能绕过自定义止损线。
+              </small>
+            </div>
+          </div>
+          <div className="standard-row">
             <b>有效副属性</b>
             <div>
               <div className="toolbar">
@@ -255,9 +300,7 @@ export function RuneStandard({
                     </label>
                   ))}
               </div>
-              <small>
-                未勾选或权重为 0 的属性不参与这三项。速度参与高速和多属性判断。
-              </small>
+              <small>未勾选或权重为 0 的属性不参与高标准和精炼效率判断。</small>
             </div>
           </div>
         </>

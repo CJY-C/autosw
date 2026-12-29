@@ -1,11 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use autosw::{
-    automation::{
-        runner::{Controller, Request as AutoRequest, Status as AutoStatus},
-        task::Attempt,
-    },
     review::Pick,
     score::{Config, CUTS},
+    screen::{Controller, Status as ScreenStatus},
     storage::{err, Account, Report, RulePreview, Store},
     sync::{self, Activity, Health},
     watcher::{watch, Monitor},
@@ -26,7 +23,7 @@ struct WindowSize {
 }
 struct App {
     normal_window: Mutex<Option<WindowSize>>,
-    db: Arc<Mutex<Store>>,
+    db: Mutex<Store>,
     controller: Controller,
     monitor: Mutex<Option<ActiveDirectory>>,
 }
@@ -62,9 +59,7 @@ async fn review_compact(window: tauri::Window, state: State<'_, App>, enabled: b
         window
             .set_size(tauri::LogicalSize::new(540., 680.))
             .map_err(err)?;
-        window.set_always_on_top(true).map_err(err)?;
     } else if let Some(previous) = normal.as_ref() {
-        window.set_always_on_top(false).map_err(err)?;
         window
             .set_min_size(Some(tauri::LogicalSize::new(960., 660.)))
             .map_err(err)?;
@@ -193,7 +188,7 @@ async fn identify_review(
     state: State<'_, App>,
     account: String,
     revision: u64,
-    reading: autosw::automation::vision::Reading,
+    reading: autosw::screen::vision::Reading,
 ) -> Result<autosw::review::Identified> {
     state.store()?.identify_review(&account, revision, &reading)
 }
@@ -229,15 +224,10 @@ async fn record_screen(
     account: String,
     revision: u64,
     number: u64,
-    reading: autosw::automation::vision::Reading,
+    reading: autosw::screen::vision::Reading,
 ) -> Result<bool> {
     let status = state.controller.status()?;
-    if !status.running
-        || status.paused
-        || status.mode != "Inspect"
-        || status.account != account
-        || status.reading.as_ref() != Some(&reading)
-    {
+    if !status.running || status.account != account || status.reading.as_ref() != Some(&reading) {
         return Err("画面已变化，请停在符文详情或结果上".into());
     }
     state
@@ -281,25 +271,29 @@ async fn save_review_plugin(app: AppHandle) -> Result<bool> {
     Ok(true)
 }
 #[tauri::command]
-fn auto_start(app: AppHandle, state: State<App>, request: AutoRequest) -> Result<()> {
-    state.controller.start(
-        state.db.clone(),
-        app.path().app_data_dir().map_err(err)?,
-        request,
-    )
+fn screen_start(state: State<App>, account: String) -> Result<()> {
+    state.controller.start(account)
 }
 #[tauri::command]
-fn auto_control(state: State<App>, op: String) -> Result<()> {
-    state.controller.control(&op)
+fn screen_stop(state: State<App>) -> Result<()> {
+    state.controller.stop()
 }
 #[tauri::command]
-fn auto_status(state: State<App>) -> Result<AutoStatus> {
+fn screen_status(state: State<App>) -> Result<ScreenStatus> {
     state.controller.status()
 }
 #[tauri::command]
-fn auto_history(state: State<App>, account: String) -> Result<Vec<Attempt>> {
-    let db = state.store()?;
-    db.audit(&account, &db.report(&account, None)?)
+async fn focus_results(window: tauri::Window) -> Result<()> {
+    window.show().map_err(err)?;
+    if window.is_minimized().map_err(err)? {
+        window.unminimize().map_err(err)?;
+    }
+    if window.set_focus().is_err() || !window.is_focused().unwrap_or(false) {
+        window
+            .request_user_attention(Some(tauri::UserAttentionType::Informational))
+            .map_err(err)?;
+    }
+    Ok(())
 }
 fn main() {
     tauri::Builder::default()
@@ -311,7 +305,7 @@ fn main() {
             let root = db.get("directory").map_err(std::io::Error::other)?;
             app.manage(App {
                 normal_window: Mutex::default(),
-                db: Arc::new(Mutex::new(db)),
+                db: Mutex::new(db),
                 controller: Controller::default(),
                 monitor: Mutex::new(None),
             });
@@ -338,10 +332,10 @@ fn main() {
             stop_review,
             save_review_plugin,
             install_review_plugin,
-            auto_start,
-            auto_status,
-            auto_control,
-            auto_history
+            screen_start,
+            screen_stop,
+            screen_status,
+            focus_results
         ])
         .run(tauri::generate_context!())
         .expect("AutoSW 启动失败");

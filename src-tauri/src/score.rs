@@ -6,7 +6,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod grind;
 mod high;
+pub use grind::Grind;
 pub use high::HighStandard;
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -133,6 +135,8 @@ impl Default for Config {
 }
 #[derive(Serialize)]
 pub struct Decision {
+    pub grind: Option<Grind>,
+    pub assessment: Option<String>,
     pub rolls: Option<Rolls>,
     pub effective_pct: Option<f64>,
     pub action: String,
@@ -142,6 +146,18 @@ pub struct Decision {
     pub potential: Option<f64>,
     pub target: Option<i64>,
     pub cut: f64,
+}
+impl Decision {
+    pub(crate) fn protect(&mut self, reasons: &[String]) {
+        if reasons.is_empty() {
+            return;
+        }
+        if self.action != "保护" {
+            self.assessment = Some(std::mem::replace(&mut self.action, "保护".into()));
+            self.target = None;
+        }
+        self.reasons.splice(..0, reasons.iter().cloned());
+    }
 }
 impl Rule {
     fn matches(&self, g: &Gear) -> bool {
@@ -310,8 +326,16 @@ impl Config {
         let rolls = rolls::analyze(g, previous);
         let art = g.kind == "神器";
         let cut = CUTS[art as usize][self.tier];
-        let mut reasons = g.protected.clone();
-        reasons.extend(g.warnings.clone());
+        let mut reasons = g.warnings.clone();
+        let valid_grind = art
+            || g.subs.iter().all(|s| {
+                s.grind >= 0.
+                    && s.grind.fract() == 0.
+                    && s.grind <= f64::from(grind::cap(s.code, g.ancient))
+            });
+        if !valid_grind {
+            reasons.push("精炼值超出该属性允许范围，请核对原始数据".into());
+        }
         if (art && !(100..=102).contains(&g.main))
             || (!art && (g.main >= 100 || !self.metrics.contains_key(&g.main)))
             || g.innate
@@ -353,9 +377,17 @@ impl Config {
             reasons.push("副属性与可用强化档位不符，无法还原跳数".into())
         }
         let pass = if target.is_some() { "强化" } else { "保留" };
-        let action = if !g.protected.is_empty() {
-            "保护"
-        } else if !reasons.is_empty() {
+        // Converted lines may no longer reveal their old hits, but today's
+        // grind headroom is still known. Keep the action protected.
+        let mut grind = score
+            .filter(|_| {
+                !art && g.stars == 6
+                    && (0..=15).contains(&g.level)
+                    && valid_grind
+                    && g.warnings.is_empty()
+            })
+            .and_then(|s| Grind::project(self, g, s));
+        let action = if !reasons.is_empty() {
             "复核"
         } else if let Some((index, rule)) = self
             .rules
@@ -383,9 +415,20 @@ impl Config {
         } else if let (true, Some(r), Some(pct)) =
             (self.high_standard.enabled, &rolls, effective_pct)
         {
-            self.high_standard
-                .check(self, g, r, pct, &mut reasons)
-                .unwrap_or(pass)
+            if let Some(failed) = self.high_standard.check(self, g, r, pct, &mut reasons) {
+                if let Some(why) = grind.as_mut().and_then(|p| p.check(self, g)) {
+                    reasons.clear();
+                    reasons.push(why);
+                    if grind.as_ref().is_some_and(|p| p.required) {
+                        reasons.push("需进一步精炼才达标，未核对精炼石库存".into());
+                    }
+                    pass
+                } else {
+                    failed
+                }
+            } else {
+                pass
+            }
         } else {
             reasons.push(if score.is_some_and(|s| s + 1e-9 >= cut) {
                 "当前得分达到评分线".into()
@@ -397,7 +440,9 @@ impl Config {
         if action == "强化" && target == Some(15) {
             reasons.push("副属性已定型，升至 +15 只提升主属性".into());
         }
-        Decision {
+        let mut decision = Decision {
+            grind,
+            assessment: None,
             rolls,
             effective_pct,
             action: action.into(),
@@ -407,6 +452,8 @@ impl Config {
             potential,
             target: target.filter(|_| action == "强化"),
             cut,
-        }
+        };
+        decision.protect(&g.protected);
+        decision
     }
 }

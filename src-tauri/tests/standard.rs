@@ -240,3 +240,137 @@ fn migration_preview_and_opt_out_keep_account_settings() {
     assert!(db.preview_rules("101", invalid).is_err());
     assert!(!db.report("101", None).unwrap().config.high_standard.enabled);
 }
+
+#[test]
+fn full_grinds_are_replacements_and_never_create_rolls() {
+    let cfg = Config::default();
+    let mut g = rune(15, &[(8, 18), (2, 12), (9, 10), (6, 6)]);
+    let bare = cfg.evaluate(&g);
+    g.subs[0].grind = 3.;
+    g.subs[1].grind = 10.;
+    let now = cfg.evaluate(&g);
+    assert_eq!(bare.rolls, now.rolls);
+    assert_eq!(bare.effective_pct, now.effective_pct);
+    let b = bare.grind.unwrap();
+    let n = now.grind.unwrap();
+    assert_eq!(n.caps, [5, 10, 0, 10]);
+    assert!((n.max_score - b.max_score).abs() < 1e-8);
+    assert!((n.max_pct - b.max_pct).abs() < 1e-8);
+    assert!(n.current_pct > b.current_pct);
+    assert!((n.max_score - now.score.unwrap() - 2. / 5. * 1.5 - 10. / 6.5).abs() < 1e-8);
+    g.subs[2].grind = 1.;
+    let invalid = cfg.evaluate(&g);
+    assert_eq!(invalid.action, "复核");
+    assert!(invalid.grind.is_none());
+    g.subs[2].grind = 0.;
+    g.subs[0].grind = 6.;
+    assert_eq!(cfg.evaluate(&g).action, "复核");
+}
+
+#[test]
+fn ancient_speed_can_be_saved_by_theoretical_grind_but_not_by_an_innate() {
+    let mut c = Config::default();
+    for level in 12..=15 {
+        let mut g = rune(level, &[(8, 21), (2, 12), (11, 6), (9, 5)]);
+        g.subs[0].grind = 3.;
+        let normal = c.evaluate(&g);
+        assert_eq!(normal.action, "出售", "{:?}", normal.reasons);
+        assert_eq!(normal.grind.unwrap().caps, [5, 10, 0, 0]);
+        g.ancient = true;
+        let old = c.evaluate(&g);
+        assert_eq!(
+            old.action,
+            if level == 15 { "保留" } else { "强化" },
+            "{:?}",
+            old.reasons
+        );
+        let full = old.grind.unwrap();
+        assert_eq!(full.caps, [6, 12, 0, 0]);
+        assert!(full.required);
+        c.high_standard.use_grind = false;
+        assert_eq!(c.evaluate(&g).action, "出售");
+        c.high_standard.use_grind = true;
+        g.subs[0].grind = 6.;
+        assert!(!c.evaluate(&g).grind.unwrap().required);
+    }
+    let mut g = rune(15, &[(1, 900), (2, 12), (11, 6), (9, 5)]);
+    g.innate = Some((8, 6.));
+    c.high_standard.grind_speed = 6;
+    assert_eq!(c.evaluate(&g).action, "出售");
+}
+
+#[test]
+fn effective_grind_route_keeps_explicit_stop_losses_and_protections() {
+    let mut cfg = Config::default();
+    let mut g = rune(15, &[(8, 16), (2, 13), (9, 10), (6, 6)]);
+    let prior = cfg.evaluate(&g);
+    assert_eq!(prior.action, "出售");
+    let p = prior.grind.unwrap();
+    assert!(p.max_pct > 110. && p.max_pct < 130.);
+    cfg.high_standard.grind_pct = 110;
+    let potential = cfg.evaluate(&g);
+    assert_eq!(potential.action, "保留");
+    assert!(potential.grind.unwrap().required);
+    cfg.cutoffs.push(Cutoff {
+        stat: 8,
+        raw: true,
+        minima: [0., 0., 0., 17.],
+        ..Default::default()
+    });
+    assert_eq!(cfg.evaluate(&g).action, "出售");
+    g.protected.push("已装备".into());
+    let safe = cfg.evaluate(&g);
+    assert_eq!(safe.action, "保护");
+    assert_eq!(safe.assessment.as_deref(), Some("出售"));
+    assert!(safe.target.is_none());
+    g.protected.clear();
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.save(profile(g)).unwrap();
+    db.put("marks:101", r#"["符文-1"]"#).unwrap();
+    let r = db.report("101", None).unwrap();
+    assert_eq!(r.items[0].decision.action, "保护");
+    assert_eq!(r.items[0].decision.assessment.as_deref(), Some("出售"));
+    db.put("marks:101", "[]").unwrap();
+    assert_eq!(
+        db.report("101", None).unwrap().items[0].decision.action,
+        "出售"
+    );
+}
+
+#[test]
+fn flat_grind_limits_and_upgrade_from_v06_config() {
+    let mut cfg = serde_json::to_value(Config::default()).unwrap();
+    for k in ["grind_pct", "grind_speed", "use_grind"] {
+        cfg["high_standard"].as_object_mut().unwrap().remove(k);
+    }
+    let c: Config = serde_json::from_value(cfg).unwrap();
+    assert!(c.high_standard.use_grind);
+    for ancient in [false, true] {
+        let mut g = rune(0, &[(1, 300), (3, 15), (5, 15), (10, 6)]);
+        g.ancient = ancient;
+        assert_eq!(
+            c.evaluate(&g).grind.unwrap().caps,
+            if ancient {
+                [610, 34, 34, 0]
+            } else {
+                [550, 30, 30, 0]
+            }
+        );
+    }
+    let mut c = c;
+    c.high_standard.grind_pct = 201;
+    assert!(c.validate().is_err());
+    c.high_standard.grind_pct = 130;
+    c.high_standard.grind_speed = 0;
+    assert!(c.validate().is_err());
+}
+#[test]
+fn converted_lines_still_have_grind_values_without_fabricating_hits() {
+    let mut g = rune(15, &[(8, 21), (2, 12), (11, 6), (9, 5)]);
+    g.protected.push("已转换或使用宝石".into());
+    g.subs[1].converted = true;
+    let d = Config::default().evaluate(&g);
+    assert!(d.rolls.is_none());
+    assert_eq!(d.action, "保护");
+    assert_eq!(d.grind.unwrap().caps, [5, 10, 0, 0]);
+}

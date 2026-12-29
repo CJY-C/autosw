@@ -6,4 +6,4 @@ pub mod storage;
 pub mod sync;
 pub mod watcher;
 pub type Result<T> = std::result::Result<T, String>;
-pub mod automation;
+pub mod screen;

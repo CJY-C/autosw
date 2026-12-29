@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   batchStage,
+  arrived,
+  statHint,
+  cycleScheme,
+  pageSignature,
   candidate,
   carryOptions,
   nextStage,
@@ -11,9 +15,15 @@ import {
   noFilter,
   orderResults,
   ready,
-  scanOrder,
+  matchingSchemes,
+  pageCells,
+  planFor,
+  schemes,
+  validOrder,
+  orderLabel,
+  resultOrder,
+  submission,
   summary,
-  swapOrder,
   trackable,
   verdict,
   warehouse,
@@ -58,7 +68,7 @@ const batch = () => ({
     item(8, 7, 0, "出售"),
   ],
 });
-const spd = { ...initialOrder, key: "stat" };
+const spd = { ...initialOrder, key: "stat", desc: true };
 
 test("next stage carries kept runes in previous grid order and excludes sold, protected, flagged and sell suggestions", () => {
   const b = batch();
@@ -146,7 +156,11 @@ test("warehouse retains ineligible and marked cells, numeric IDs and ties across
     row("9223372036854775806", 25),
     row(4, 20, 0, { kind: "神器" }),
   );
-  const all = warehouse(rows, noFilter, initialOrder);
+  const all = warehouse(rows, noFilter, {
+    ...initialOrder,
+    key: "acquired",
+    desc: true,
+  });
   assert.equal(all.length, 46);
   assert.equal(all[0].g.id, "符文-9223372036854775807");
   assert.equal(all[1].g.id, "符文-9223372036854775806");
@@ -182,7 +196,7 @@ test("match advanced filters without silently conflating innate or grind", () =>
     ["符文-1"],
   );
   assert.equal(warehouse(rows, { ...f, includeInnate: true }, spd).length, 2);
-  assert.equal(warehouse(rows, { ...f, slot: 5 }, spd).length, 0);
+  assert.equal(warehouse(rows, { ...f, slots: [5] }, spd).length, 0);
 });
 test("use post-upgrade stats, preserve SOLD placeholders and tie ranges", () => {
   const b = batch();
@@ -234,26 +248,7 @@ test("block incomplete, mismatched and oversized results", () => {
   assert.equal(ready(b), false);
   assert.equal(summary(b).count, 5);
 });
-test("manual swap and full read-only calibration require the same set of results", () => {
-  const b = batch();
-  const seen = b.entries.map((e) => e.after).reverse();
-  const ids = seen.map((g) => g.id);
-  assert.deepEqual(scanOrder(b, seen), ids);
-  assert.equal(scanOrder(b, seen.slice(1)), null);
-  assert.equal(scanOrder(b, [...seen.slice(1), seen[1]]), null);
-  assert.equal(
-    scanOrder(b, [{ ...seen[0], value: 5 }, ...seen.slice(1)]),
-    null,
-  );
-  const manual = swapOrder(ids, ids[2], ids[4]);
-  assert.deepEqual(
-    orderResults(b, { ...spd, key: "manual" }, manual).map((c) => c.entry.id),
-    manual,
-  );
-  assert.equal(manual[2], ids[4]);
-});
-
-test("manual warehouse order and combined advanced search retain original coordinates", () => {
+test("warehouse combinations and combined advanced search retain original coordinates", () => {
   const rows = [row(1, 18), row(2, 16), row(3, 16), row(4, 15)];
   rows[2].subs.push({ code: 2, base: 8, grind: 3 });
   rows[3].subs.push({ code: 2, base: 6, grind: 0 });
@@ -267,9 +262,173 @@ test("manual warehouse order and combined advanced search retain original coordi
     warehouse(rows, f, spd).map((x) => x.g.id),
     ["符文-3"],
   );
-  const swapped = warehouse(rows, noFilter, spd, [["符文-2", "符文-3"]]);
-  assert.equal(swapped[1].g.id, "符文-2");
-  assert.equal(swapped[1].position, 2);
-  assert.equal(swapped[1].tie, true);
-  assert.equal(swapped[3].g.id, "符文-4");
+
+  const switched = warehouse(rows, noFilter, { ...spd, scheme: "B" });
+  assert.equal(switched[1].g.id, "符文-2");
+  assert.equal(switched[1].position, 2);
+  assert.equal(switched[1].tie, true);
+  assert.equal(switched[3].g.id, "符文-4");
+});
+test("level ascending with new slot rows preserves empty cells across page boundaries", () => {
+  const rows = Array.from({ length: 48 }, (_, i) =>
+    row(100 + i, 5, 0, {
+      slot: i < 29 ? 1 : i < 36 ? 2 : 3,
+      level: i % 2 ? 0 : 15,
+      ancient: i % 2 === 0,
+    }),
+  ).reverse();
+  const w = warehouse(rows, noFilter, initialOrder);
+  assert.equal(initialOrder.key, "level");
+  assert.equal(initialOrder.desc, false);
+  assert.equal(w[0].g.level, 0);
+  assert.equal(w[28].g.level, 15);
+  assert.equal(w[29].position, 33);
+  assert.equal(w[35].position, 39);
+  assert.equal(w[36].position, 41);
+  const page = pageCells(w, 0);
+  assert.equal(page.length, 40);
+  assert.deepEqual(page.slice(29, 32), [null, null, null]);
+  assert.equal(page[39], null);
+  assert.equal(pageCells(w, 1).length, 12);
+  assert.equal(pageCells(w, 1)[0].position, 41);
+  assert.equal(
+    warehouse(rows, { ...noFilter, slots: [1, 2] }, initialOrder).length,
+    36,
+  );
+  assert.equal(
+    warehouse(rows, { ...noFilter, origin: "ancient" }, initialOrder).length,
+    24,
+  );
+  assert.equal(
+    warehouse(rows, { ...noFilter, origin: "normal" }, initialOrder).length,
+    24,
+  );
+  const packed = {
+    ...initialOrder,
+    scheme: "custom",
+    custom: { ...planFor(initialOrder), layout: "packed" },
+  };
+  assert.equal(warehouse(rows, noFilter, packed)[29].position, 30);
+  const all = warehouse(rows, noFilter, { ...initialOrder, scheme: "Q" });
+  assert.equal(all[24].g.level, 15);
+  assert.equal(all[47].position, 48);
+});
+test("sets follow game order, ties can use quality, source or either ID direction", () => {
+  const rows = [
+    row(2, 6, 0, { group: "意志", quality: 5 }),
+    row(11, 4, 0, { group: "祝福", quality: 4 }),
+    row(10, 6, 0, { group: "祝福", quality: 5 }),
+    row(4, 6, 0, { group: "祝福", quality: 5, ancient: true }),
+    row(7, 6, 0, { group: "意志", quality: 5, level: 0 }),
+  ];
+  const ids = (scheme) =>
+    warehouse(rows, noFilter, { ...initialOrder, scheme }).map(
+      (x) => +x.g.id.split("-")[1],
+    );
+  assert.deepEqual(ids("A"), [7, 10, 4, 11, 2]);
+  assert.deepEqual(ids("B"), [7, 4, 10, 11, 2]);
+  assert.deepEqual(ids("C"), [7, 4, 10, 11, 2]);
+  assert.deepEqual(ids("D"), [7, 11, 10, 4, 2]);
+  assert.deepEqual(ids("E"), [10, 4, 11, 7, 2]);
+  assert.deepEqual(ids("M"), [7, 2, 11, 10, 4]);
+  assert.deepEqual(ids("I"), [7, 4, 10, 11, 2]);
+  for (const scheme of Object.keys(schemes)) {
+    const order = { ...initialOrder, scheme };
+    assert.equal(validOrder(order, false, [8]), true);
+    assert.equal(new Set(ids(scheme)).size, rows.length);
+    assert.match(orderLabel(order, false), /强化度↑/);
+  }
+  assert.ok(
+    !validOrder({ ...initialOrder, scheme: "constructor" }, false, [8]),
+  );
+  assert.ok(
+    !validOrder(
+      {
+        ...initialOrder,
+        scheme: "custom",
+        custom: { layout: "rows", steps: [] },
+      },
+      false,
+      [8],
+    ),
+  );
+  assert.ok(!validOrder(resultOrder, false, [8]));
+  assert.ok(validOrder(resultOrder, true, [8]));
+});
+test("request order keeps planned cells intact and suggests only consistent pre-upgrade orders", () => {
+  const b = batch();
+  b.submitted = b.entries.map((e) => e.id).reverse();
+  const items = b.entries.map((e) => e.after).reverse();
+  const results = orderResults(b, resultOrder);
+  assert.deepEqual(
+    results.map((x) => x.entry.id),
+    b.submitted,
+  );
+  assert.equal(results[0].entry.id, "符文-8");
+  assert.equal(b.entries[0].id, "符文-9");
+  const match = matchingSchemes(b, items, initialOrder);
+  assert.ok(match.includes("M") && !match.includes("A"));
+  assert.equal(
+    matchingSchemes({ ...b, previous: 1 }, items, initialOrder),
+    null,
+  );
+  b.submitted[0] = b.submitted[1];
+  assert.equal(submission(b), null);
+  assert.deepEqual(
+    orderResults(b, resultOrder).map((x) => x.entry.id),
+    b.entries.map((e) => e.id),
+  );
+  assert.equal(matchingSchemes(b, items, initialOrder), null);
+});
+
+test("bring forward only a newly completed, measured upgrade", () => {
+  const b = batch(),
+    wait = { ...b, open: true };
+  assert.equal(arrived(wait, b), true);
+  assert.equal(arrived(b, { ...b, number: 3 }), true);
+  assert.equal(arrived(b, b), false);
+  assert.equal(arrived(undefined, wait), false);
+  assert.equal(arrived(undefined, { ...b, unexpected: true }), false);
+  assert.equal(
+    arrived(wait, {
+      ...b,
+      entries: b.entries.map((e) => ({ ...e, after: null, sold: true })),
+    }),
+    false,
+  );
+  const screen = {
+    ...b,
+    entries: b.entries.map((e) => ({ ...e, screen: true })),
+  };
+  assert.equal(arrived(wait, screen), false);
+  assert.equal(arrived(screen, b), true);
+  const sold = { ...b, entries: b.entries.map((e) => ({ ...e, sold: true })) };
+  assert.equal(arrived(b, sold), false);
+  assert.equal(arrived(b, { ...b, number: 1 }), false);
+});
+test("matching uses pre-upgrade rows even after sales and skips unavailable source order", () => {
+  const b = batch();
+  b.submitted = ["符文-11", "符文-10", "符文-9", "符文-8", "符文-4", "符文-1"];
+  b.entries[0].sold = true;
+  const items = b.entries.slice(1).map((e) => e.after);
+  const result = matchingSchemes(b, items, initialOrder);
+  assert.ok(
+    result.includes("A") && !result.includes("M") && !result.includes("B"),
+  );
+  assert.equal(statHint(row(7, 18, 3), initialOrder), "速21");
+});
+test("arrows skip all equivalent visible rankings, including nonadjacent presets", () => {
+  const rows = [row(1, 6), row(2, 6), row(3, 6)];
+  const preview = (o) => pageSignature(warehouse(rows, noFilter, o), 0);
+  const next = cycleScheme(initialOrder, false, 1, preview);
+  assert.equal(next.scheme, "B");
+  assert.equal(cycleScheme(next, false, 1, preview).scheme, "A");
+  assert.equal(
+    cycleScheme({ ...next, scheme: "M" }, false, -1, preview).scheme,
+    "A",
+  );
+  assert.equal(
+    cycleScheme(next, false, 1, () => "same"),
+    null,
+  );
 });

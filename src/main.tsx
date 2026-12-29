@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -18,12 +18,10 @@ import {
   X,
   ShieldCheck,
   FolderSync,
-  ScanSearch,
   Grid2X2Check,
 } from "lucide-react";
 import { ReviewPage } from "./review";
-import { summary } from "./batch";
-import { Automation } from "./automation";
+import { arrived, summary } from "./batch";
 import { Button } from "./button";
 import { Report, Status, Config, Row, tiers, stamp, actions } from "./types";
 import { Rules } from "./rules";
@@ -37,8 +35,7 @@ const pages = [
   "出售建议",
   "规则配置",
   "历史记录",
-  "自动化",
-  "批量复评",
+  "仓库复评",
 ];
 const icons = [
   LayoutDashboard,
@@ -48,7 +45,6 @@ const icons = [
   Coins,
   Settings2,
   History,
-  ScanSearch,
   Grid2X2Check,
 ];
 function Overview({
@@ -124,9 +120,9 @@ function Overview({
       </div>
       <section>
         <h2>待处理</h2>
-        <button className="task" onClick={() => go(8)}>
+        <button className="task" onClick={() => go(7)}>
           <Grid2X2Check />
-          <b>批量复评</b>
+          <b>符文仓库与复评</b>
           <p>
             {b
               ? "第 " +
@@ -179,7 +175,18 @@ function App() {
     [error, fail] = useState(""),
     [notice, tell] = useState(""),
     [folders, manage] = useState(false);
-  const [queue, change] = useState<string[]>([]);
+  const [wake, setWake] = useState(() => {
+    try {
+      return localStorage.getItem("autosw.wake") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const [arrival, setArrival] = useState(0);
+  const previous = useRef<{ id: string; review: Report["review"] } | null>(
+    null,
+  );
+  const started = useRef(Date.now());
   const version = useRef(0),
     current = useRef("");
   function go(p: number, f = "") {
@@ -197,8 +204,8 @@ function App() {
         : undefined;
       if (seq !== version.current) return false;
       if (id !== current.current) {
-        go(0);
-        change([]);
+        go(7);
+        setArrival(0);
         current.current = id || "";
       }
       set(status);
@@ -230,7 +237,8 @@ function App() {
       const [id, changed] = await invoke<[string, boolean]>("import_file", {
         path: p,
       });
-      await refresh(id);
+      const updated = await refresh(id);
+      if (updated && changed) go(7);
       tell(changed ? "导入完成，已更新仓库" : "已跳过重复、较旧或无关的数据");
     });
   }
@@ -277,6 +285,27 @@ function App() {
       un.forEach((p) => p.then((f) => f()));
     };
   }, []);
+  useLayoutEffect(() => {
+    const prev = previous.current;
+    if (!report) return;
+    previous.current = { id: account, review: report.review };
+    const latest = report.review.sessions[0];
+    if (
+      !prev ||
+      prev.id !== account ||
+      report.review.file_ms < started.current ||
+      !arrived(prev.review.sessions[0], latest)
+    )
+      return;
+    setArrival(latest.number);
+    // Preserve a rules draft when a background event arrives.
+    if (page === 5) {
+      tell("强化结果已收齐，规则草稿仍保留");
+      return;
+    }
+    if (wake || page === 7) go(7);
+    if (wake) void invoke("focus_results").catch((e) => fail(String(e)));
+  }, [account, report, wake, page]);
   const batch = report?.review.sessions[0];
   const acc = state?.[0].find((a) => a.account === account);
   const buttons = (
@@ -318,7 +347,7 @@ function App() {
           )}
         </select>
         <small>仓库分析</small>
-        {[0, 1, 2, 3, 8, 4, 5, 6, 7].map((i) => {
+        {[7, 0, 1, 2, 3, 4, 5, 6].map((i) => {
           const name = pages[i];
           const Icon = icons[i];
           return (
@@ -330,7 +359,7 @@ function App() {
             >
               <Icon />
               {name}
-              {i === 8 && report?.review.sessions[0]?.open && (
+              {i === 7 && report?.review.sessions[0]?.open && (
                 <span className="ml-auto text-xs">等待中</span>
               )}
             </button>
@@ -340,7 +369,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "目录监听中" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.6.0</footer>
+        <footer>本地存储　·　v0.7.0</footer>
       </aside>
       <main>
         <div className="containerMain">
@@ -353,11 +382,11 @@ function App() {
           </header>
           {(error ||
             (notice &&
-              (page !== 8 || notice !== "已读取新的 SWEX 仓库数据"))) && (
+              (page !== 7 || notice !== "已读取新的 SWEX 仓库数据"))) && (
             <div className={"alert " + (error ? "error" : "")}>
               <span>{error || notice}</span>
-              {!error && page !== 8 && batch && (
-                <button className="toolbar" onClick={() => go(8)}>
+              {!error && page !== 7 && batch && (
+                <button className="toolbar" onClick={() => go(7)}>
                   复评第 {batch.number} 批 · {summary(batch).count}/
                   {batch.entries.length} · 建议出售 {summary(batch).sell} 枚{" "}
                   <ArrowRight />
@@ -417,7 +446,7 @@ function App() {
               items={report.items}
               apply={(c) => refresh(account, c)}
             />
-          ) : page === 8 ? (
+          ) : page === 7 ? (
             <ReviewPage
               key={account}
               account={account}
@@ -427,15 +456,16 @@ function App() {
               chooseFolder={() => folder()}
               refresh={() => refresh()}
               rules={() => go(5)}
-            />
-          ) : page === 7 ? (
-            <Automation
-              key={account}
-              account={account}
-              r={report}
-              queue={queue}
-              change={change}
-              choose={() => go(3)}
+              wake={wake}
+              arrival={arrival}
+              changeWake={(value) => {
+                setWake(value);
+                try {
+                  localStorage.setItem("autosw.wake", value ? "on" : "off");
+                } catch {
+                  /* Memory only. */
+                }
+              }}
             />
           ) : page === 6 ? (
             <section>
@@ -461,10 +491,7 @@ function App() {
           ) : (
             <Items
               key={account + page + filter}
-              enqueue={(ids) => {
-                change(ids);
-                go(7);
-              }}
+              account={account}
               report={report}
               page={page}
               initial={filter}

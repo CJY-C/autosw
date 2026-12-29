@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { ArrowRightLeft, Info } from "lucide-react";
+import { useCallback, useState } from "react";
+import { Info } from "lucide-react";
 import { Button } from "../button";
 import { rollSummary } from "../rolls";
 import {
   Batch,
   Config,
-  Row,
+  originName,
   fmt,
   label,
   stamp,
@@ -17,6 +17,7 @@ import {
   batchStage,
   carryOptions,
   displayKey,
+  statHint,
   location,
   goals,
   Order,
@@ -24,19 +25,18 @@ import {
   ready,
   received,
   summary,
-  swapOrder,
-  scanOrder,
+  submission,
+  resultOrder,
   verdict,
 } from "../batch";
-import { useOrder, Focus, Sorter, subString } from "./shared";
+import { Focus, subString } from "./shared";
+import { useOrder, Sorter } from "./sort";
 
-const resultDefault: Order = { key: "stat", stat: 8, desc: true };
 const shortId = (id: string) => id.split("-").at(-1);
 const cls = (action: string) =>
   "a" + (actions.includes(action) ? actions.indexOf(action) : 5);
 type ResultProps = {
   account: string;
-  seen: Row[];
   batch: Batch;
   c: Config;
   latest: boolean;
@@ -52,14 +52,10 @@ export function Results({
   latest,
   stop,
   busy,
-  seen,
   advance,
   selectBatch,
 }: ResultProps) {
-  const [order, sort] = useOrder(account, "results", c, resultDefault);
-  const [manual, adjust] = useState<string[]>([]);
-  const [edit, calibrate] = useState(false);
-  const [from, grab] = useState("");
+  const [order, sort] = useOrder(account, "results", c, resultOrder);
   const [checked, confirm] = useState("");
   const [only, filter] = useState(false);
   const [focus, show] = useState("");
@@ -68,12 +64,19 @@ export function Results({
   const estimated = b.entries.filter((e) => e.screen).length;
   const { count, total } = summary(b);
   const aligned = latest && ready(b);
-  const scanned = aligned ? scanOrder(b, seen) : null;
+  const submitted = !!submission(b);
   const effective =
     ready(b) || (!b.open && count === total && !b.unexpected)
       ? order
       : { ...order, key: "sequence" as const };
-  const sorted = orderResults(b, effective, manual);
+  const sorted = orderResults(b, effective);
+  const preview = useCallback(
+    (order: Order) =>
+      orderResults(b, order)
+        .map((x) => x.entry.id)
+        .join("|"),
+    [b],
+  );
   const { goal, options, picks } = carryOptions(b, sorted, overrides);
   const added = new Set(
     picks
@@ -106,10 +109,11 @@ export function Results({
   const proof = JSON.stringify([
     b.number,
     effective,
+    submitted,
     list,
     sales.map((s) => s.entry.id),
   ]);
-  const verified = aligned && checked === proof && !edit && !adjusting;
+  const verified = aligned && checked === proof && !adjusting;
   const active =
     cells.find(({ entry }) => entry.id === focus) ??
     sales[0] ??
@@ -129,40 +133,25 @@ export function Results({
             ? b.open
               ? "等待完整结果。按选批顺序占位，集齐后按强化后的属性排序。"
               : "未集齐结果，请按属性核对。"
-            : edit
-              ? from
-                ? "再点另一格进行交换。"
-                : "依次点击要交换的两个格子。"
-              : verified
-                ? "已核对。请保持游戏排序和筛选不变，已售格仍占位。"
-                : "对照游戏结果窗口的总数、排序方向和每一格。" +
-                  (tied
-                    ? "有 " + tied + " 枚同值，按 ID 预排，可用校序交换格位。"
-                    : "");
+            : verified
+              ? "已核对。保持游戏排序和筛选不变，已售格仍占位。"
+              : tied
+                ? "有 " + tied + " 枚同值，请对照属性或试其他组合。"
+                : order.key === "submitted"
+                  ? submitted
+                    ? "使用 SWEX 请求中的 ID 顺序，游戏结果页可能另有排序。"
+                    : "未收到完整提交顺序，已用本批记录顺序。"
+                  : "按当前组合预排，请对照游戏属性。";
   function reorder(next: Order) {
     sort(next);
     confirm("");
-    grab("");
-    calibrate(false);
-    adjust([]);
   }
   function click(id: string) {
     show(id);
-    if (adjusting && !edit) {
+    if (adjusting) {
       const option = options.find((o) => o.id === id);
       if (option) setOverrides(new Map(overrides).set(id, !option.picked));
-      return;
     }
-    if (!edit) return;
-    if (!from) {
-      grab(id);
-      return;
-    }
-    if (from !== id) {
-      adjust(swapOrder(list, from, id));
-      sort({ ...order, key: "manual" });
-    }
-    grab("");
   }
   const counts = ["出售", "强化", "保留", "复核", "保护", "忽略", "已售出"]
     .map((action) => ({
@@ -249,7 +238,6 @@ export function Results({
             </b>
             <Button
               variant="outline"
-              disabled={edit}
               onClick={() => {
                 confirm("");
                 setAdjusting(!adjusting);
@@ -258,7 +246,7 @@ export function Results({
               {adjusting ? "完成调整" : "调整去留"}
             </Button>
             <Button
-              disabled={busy || !picks.length || edit || adjusting}
+              disabled={busy || !picks.length || adjusting}
               onClick={() => advance(picks)}
             >
               跟踪 +{goal} · {picks.length} 枚
@@ -294,33 +282,15 @@ export function Results({
           {!b.open && (
             <div className="toolbar result-sort">
               <b className="wide-only">游戏结果排序</b>
-              <Sorter c={c} result value={order} change={reorder} />
-              {scanned && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    reorder({ ...order, key: "manual" });
-                    adjust(scanned);
-                  }}
-                >
-                  采用读取顺序
-                </Button>
-              )}
-              {aligned && (
-                <Button
-                  disabled={adjusting}
-                  variant={edit ? "default" : "outline"}
-                  onClick={() => {
-                    calibrate(!edit);
-                    confirm("");
-                    grab("");
-                  }}
-                >
-                  <ArrowRightLeft />
-                  {edit ? "完成校序" : "校序"}
-                </Button>
-              )}
-              {aligned && !edit && !adjusting && (
+              <Sorter
+                c={c}
+                result
+                value={order}
+                change={reorder}
+                hasSubmission={submitted}
+                preview={preview}
+              />
+              {aligned && !adjusting && (
                 <label className="check-order ml-auto">
                   <input
                     type="checkbox"
@@ -332,9 +302,7 @@ export function Results({
               )}
             </div>
           )}
-          <p className={"my-2 " + (aligned && !edit ? "wide-only" : "")}>
-            {resultNote}
-          </p>
+          <p className={"my-2 " + (aligned ? "wide-only" : "")}>{resultNote}</p>
           {aligned && order.key === "acquired" && <p>获得顺序按 ID 推算。</p>}
           {aligned && order.key === "sequence" && (
             <p>按预选或文件中的记录顺序展示，请确认与游戏一致。</p>
@@ -387,6 +355,8 @@ export function Results({
                 <button
                   key={g.id}
                   title={
+                    originName(g) +
+                    " · " +
                     g.id +
                     "　" +
                     subString(g, c) +
@@ -398,7 +368,6 @@ export function Results({
                     cls(action),
                     active?.entry.id === g.id ? "focused" : "",
                     e.sold ? "sold" : "",
-                    from === g.id ? "swapping" : "",
                     option && option.picked ? "next-pick" : "",
                     adjusting && !option ? "inactive" : "",
                   ].join(" ")}
@@ -431,6 +400,9 @@ export function Results({
                   </span>
                   <b>
                     {e.screen && "≈"}
+                    <i className={g.ancient ? "ancient" : "wide-only"}>
+                      {originName(g)}{" "}
+                    </i>
                     {g.group}
                     {g.slot} +{g.level}
                   </b>
@@ -439,14 +411,14 @@ export function Results({
                       {option.picked ? "✓ 带入 +" + goal : "不带入"}
                     </small>
                   )}
-                  <small>{displayKey(g, effective, c)}</small>
-                  {!received(e, b.goal) &&
-                    !e.sold &&
-                    seen.some((x) => x.id === e.id) && (
-                      <small>
-                        屏读预估 · {seen.find((x) => x.id === e.id)?.action}
-                      </small>
-                    )}
+                  <small>
+                    {effective.key === "stat" ||
+                    effective.key === "raw" ||
+                    effective.key === "grade"
+                      ? displayKey(g, effective, c)
+                      : statHint(g, effective)}
+                    <i className="wide-only"> · {shortId(g.id)?.slice(-4)}</i>
+                  </small>
                   {g.rolls && received(e, b.goal) && (
                     <small className="brief-roll">
                       满{interval(g.rolls.maxed)} 连{interval(g.rolls.chain)}
@@ -530,7 +502,7 @@ export function Results({
                 </td>
                 <td>
                   <b>
-                    {g.group} {g.slot} 号
+                    {originName(g)} · {g.group} {g.slot} 号
                   </b>{" "}
                   {e.before ? "+" + e.before.level : "?"} →{" "}
                   {e.after ? "+" + e.after.level : "…"}

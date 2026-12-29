@@ -136,8 +136,8 @@ fn keep_and_advance_excludes_sold_and_blocked_but_retains_previous_result_positi
     }
 }
 
-fn screen(level: i64) -> autosw::automation::vision::Reading {
-    autosw::automation::vision::Reading {
+fn screen(level: i64) -> autosw::screen::vision::Reading {
+    autosw::screen::vision::Reading {
         title: "暴走符文(6)".into(),
         level,
         main: (4, if level == 15 { 63 } else { 11 + 3 * level }),
@@ -227,7 +227,7 @@ fn late_different_screen_result_flags_next_stage_without_adding_a_duplicate() {
 
 #[test]
 fn review_reads_batch_quote_without_exposing_a_click_target() {
-    use autosw::automation::vision::{Frame, Page, Word, H, W};
+    use autosw::screen::vision::{Frame, Page, Word, H, W};
     let mut frame = Frame {
         rgb: vec![0; W * H * 3],
         words: [
@@ -248,7 +248,6 @@ fn review_reads_batch_quote_without_exposing_a_click_target() {
         .collect(),
     };
     assert_eq!(frame.page(), Page::Unknown);
-    assert!(frame.quote().is_none());
     let q = frame.review_quote().unwrap();
     assert_eq!((q.count, q.goal, q.cost), (3, 6, 2100000));
     frame.words[5].text = "2,100,00".into();
@@ -510,6 +509,7 @@ fn partial_plan_matches_by_identity_not_arrival_and_sold_cells_stay() {
         .entries
         .iter()
         .all(|e| e.after.is_some() && e.issue.is_none()));
+    assert_eq!(b.submitted, ["符文-3", "符文-2", "符文-1"]);
     assert_eq!(b.entries[1].position, Some(3));
     assert_eq!(b.entries[1].before.as_ref().unwrap().gear.level, 0);
     assert_eq!(b.entries[1].after.as_ref().unwrap().gear.subs[0].base, 12.);
@@ -780,7 +780,7 @@ fn final_stage_main_stats_are_verified_without_a_fifth_roll() {
 
 #[test]
 fn batch_ocr_is_read_only_and_never_matches_a_duplicate() {
-    use autosw::automation::vision::{Frame, Page, Word, H, W};
+    use autosw::screen::vision::{Frame, Page, Word, H, W};
     let mut frame = Frame {
         rgb: vec![0; W * H * 3],
         words: [
@@ -1087,4 +1087,111 @@ fn no_real_roll_history_is_excluded_by_inference() {
             }
         }
     }
+}
+
+#[test]
+fn original_warehouse_order_survives_events_and_sparse_slot_grid() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let mut first = rune(99, 0, 6, 5, 4);
+    first["slot_no"] = json!(2);
+    db.save(profile(vec![
+        rune(12, 0, 6, 5, 4),
+        first,
+        rune(2, 0, 6, 5, 4),
+    ]))
+    .unwrap();
+    for id in [83, 23] {
+        assert!(send(
+            &db,
+            json!({"action":"new_rune","wizard_id":ACCOUNT,"rune":rune(id,0,6,5,4)})
+        ));
+    }
+    let r = db.report(ACCOUNT, None).unwrap();
+    assert_eq!(
+        r.items
+            .iter()
+            .map(|r| r.gear.id.as_str())
+            .collect::<Vec<_>>(),
+        ["符文-12", "符文-99", "符文-2", "符文-83", "符文-23"]
+    );
+    let pick = Pick {
+        id: "符文-12".into(),
+        position: 9,
+    };
+    assert!(db
+        .plan_review(
+            ACCOUNT,
+            r.review.revision,
+            3,
+            &[Pick {
+                position: 13,
+                ..pick.clone()
+            }]
+        )
+        .is_err());
+    db.plan_review(ACCOUNT, r.review.revision, 3, &[pick])
+        .unwrap();
+    assert_eq!(
+        db.report(ACCOUNT, None).unwrap().review.sessions[0].entries[0].position,
+        Some(9)
+    );
+}
+
+#[test]
+fn planned_live_updates_can_gain_an_exact_request_order_once() {
+    let db = store(5);
+    plan(&db, 3);
+    let entries: Vec<_> = (1..=3).map(|i| rune(i, 3, 12, 5, 4)).collect();
+    for r in &entries {
+        assert!(send(&db, event(r.clone())))
+    }
+    let prior = db.report(ACCOUNT, None).unwrap();
+    let before = &prior.review.sessions[0];
+    assert!(!before.open && before.submitted.is_empty());
+    let plugin = json!({"wizard_id":ACCOUNT,"action":"upgrade_runes","rune_id_list":[2,3,1],"runes":entries});
+    assert!(send(&db, plugin.clone()));
+    assert!(!send(&db, plugin));
+    let r = db.report(ACCOUNT, None).unwrap();
+    let batch = &r.review.sessions[0];
+    assert_eq!(before.number, batch.number);
+    assert_eq!(batch.submitted, ["符文-2", "符文-3", "符文-1"]);
+    for (a, b) in before.entries.iter().zip(&batch.entries) {
+        assert_eq!((&a.id, a.position), (&b.id, b.position));
+    }
+}
+
+#[test]
+fn livesync_grind_changes_recompute_the_warehouse_without_creating_rolls_or_batches() {
+    let db = store(2);
+    assert!(send(&db, event(rune(1, 3, 12, 5, 4))));
+    let latest = |db: &Store| db.report(ACCOUNT, None).unwrap();
+    let before = latest(&db);
+    let mut amplified = rune(1, 3, 12, 5, 4);
+    amplified["sec_eff"][0][3] = json!(3);
+    let event = json!({"wizard_id":ACCOUNT,"action":"amplify_rune","rune_id":1,"rune":amplified});
+    assert!(send(&db, event.clone()));
+    assert!(!send(&db, event.clone()));
+    let after = latest(&db);
+    assert_eq!(before.review.sessions.len(), after.review.sessions.len());
+    assert_eq!(
+        before.items[0].decision.rolls,
+        after.items[0].decision.rolls
+    );
+    assert_eq!(after.items[0].gear.subs[0].grind, 3.);
+    assert!(after.items[0].gear.protected.is_empty());
+    assert!(after.items[0].decision.score.unwrap() > before.items[0].decision.score.unwrap());
+    assert!(after.review.sessions[0].entries[0].issue.is_some());
+    assert!(!send(
+        &db,
+        json!({"wizard_id":ACCOUNT,"action":"amplify_rune","rune_id":1,"rune":rune(1,3,12,5,4)})
+    ));
+    assert_eq!(latest(&db).items[0].gear.subs[0].grind, 3.);
+    let mut wrong = event.clone();
+    wrong["rune_id"] = json!(2);
+    assert!(db.import_event(&wrong, u64::MAX).is_err());
+    assert!(send(
+        &db,
+        json!({"wizard_id":ACCOUNT,"action":"amplify_rune","rune_id":2})
+    ));
+    assert_eq!(latest(&db).items[1].decision.action, "保护");
 }

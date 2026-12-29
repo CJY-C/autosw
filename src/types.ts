@@ -20,6 +20,14 @@ export type Rolls = {
 export const interval = ([a, b]: Bounds) => (a === b ? String(a) : a + "–" + b);
 export type Row = {
   rolls: Rolls | null;
+  assessment: string | null;
+  grind: {
+    caps: number[];
+    max_score: number;
+    current_pct: number;
+    max_pct: number;
+    required: boolean;
+  } | null;
   ancient?: boolean;
   id: string;
   kind: string;
@@ -81,11 +89,15 @@ export type Batch = {
   open: boolean;
   unexpected: boolean;
   entries: ResultEntry[];
+  submitted?: string[];
   previous: number | null;
 };
 export type Config = {
   high_standard: {
     enabled: boolean;
+    use_grind: boolean;
+    grind_speed: number;
+    grind_pct: number;
     speed: number[];
     chain: number;
     quality_pct: number;
@@ -102,7 +114,12 @@ export type Config = {
   rules: Rule[];
 };
 export type Report = {
-  review: { revision: number; live: number; sessions: Batch[] };
+  review: {
+    revision: number;
+    live: number;
+    file_ms: number;
+    sessions: Batch[];
+  };
   items: Row[];
   config: Config;
   marks: string[];
@@ -124,8 +141,11 @@ export const label = (c: Config, k: number) =>
   (({ 100: "体力", 101: "攻击", 102: "防御" }) as Record<number, string>)[k] ??
   c.metrics[k]?.name ??
   "未知 #" + k;
+export const originName = (g: Row) => (g.ancient ? "远古" : "普通");
 export const title = (g: Row) =>
-  g.kind === "符文" ? g.group + " · " + g.slot + "号位" : g.group + "神器";
+  g.kind === "符文"
+    ? originName(g) + " · " + g.group + " · " + g.slot + "号位"
+    : g.group + "神器";
 export const desc = (g: Row, c: Config) =>
   g.subs
     .map(
@@ -137,10 +157,32 @@ export const desc = (g: Row, c: Config) =>
         (s.converted ? " (转换)" : ""),
     )
     .join("  /  ");
-export function csv(rows: Row[], c: Config) {
+export const assessmentText = (g: Row) =>
+  g.assessment === "出售"
+    ? "未达标"
+    : g.assessment === "保留"
+      ? "成品达标"
+      : g.assessment === "强化"
+        ? "值得强化"
+        : g.assessment;
+export const fullStats = (g: Row, c: Config) =>
+  g.subs
+    .map((s, i) => {
+      const current = s.base + s.grind;
+      const limit = g.grind?.caps[i];
+      return (
+        label(c, s.code) +
+        " " +
+        current +
+        (limit ? " → " + (s.base + limit) : "")
+      );
+    })
+    .join(" / ");
+export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
   const lines = [
     [
       "编号",
+      "全仓预排格位",
       "装备",
       "品质",
       "等级",
@@ -148,18 +190,25 @@ export function csv(rows: Row[], c: Config) {
       "主属性值",
       "副属性",
       "评分",
+      "副属性现值 → 满精炼",
+      "满精炼评分",
+      "精炼后效率现值（%）",
+      "满精炼效率（%）",
+      "需精炼才能达标",
+      "受保护符文评估",
       "潜力",
       "多属性效率（%）",
       "已强化副属性次数",
       "满跳次数",
       "最长连跳",
-      "副属性强化明细（不含研磨）",
+      "副属性强化明细（不含精炼）",
       "建议",
       "建议目标",
       "理由",
     ],
     ...rows.map((g) => [
       g.id,
+      positions?.get(g.id) ?? "",
       title(g),
       ranks[g.quality],
       g.level,
@@ -167,6 +216,12 @@ export function csv(rows: Row[], c: Config) {
       g.value,
       desc(g, c),
       fmt(g.score),
+      g.grind ? fullStats(g, c) : "",
+      g.grind ? fmt(g.grind.max_score) : "",
+      g.grind ? fmt(g.grind.current_pct) : "",
+      g.grind ? fmt(g.grind.max_pct) : "",
+      g.grind?.required ? "是" : "",
+      g.kind === "符文" ? (assessmentText(g) ?? "") : "",
       fmt(g.potential),
       fmt(g.effective_pct),
       g.rolls?.hits ?? "",

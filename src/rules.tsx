@@ -415,7 +415,7 @@ export function Rules({
                       update();
                     }}
                   />{" "}
-                  排除研磨值
+                  排除精炼值
                 </label>
                 <small>
                   缺少该词条按 0
@@ -441,7 +441,7 @@ export function Rules({
           ))}
         </div>
         <p>
-          分数 =（原始值 + 研磨值）÷ 平均强化值 × 权重。上限用于估算强化潜力。
+          分数 =（原始值 + 精炼值）÷ 平均强化值 × 权重。上限用于估算强化潜力。
         </p>
         <table>
           <thead>

@@ -23,7 +23,10 @@ use ::windows::{
                 Graphics::Capture::IGraphicsCaptureItemInterop, *,
             },
         },
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_F12},
+            WindowsAndMessaging::*,
+        },
     },
 };
 use std::{mem::size_of, thread::sleep, time::Duration};
@@ -46,8 +49,8 @@ impl Drop for Apartment {
 pub fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
 }
-pub fn hotkeys() -> (bool, bool) {
-    (down(VK_F8), down(VK_F12))
+pub fn stopped() -> bool {
+    down(VK_F12)
 }
 fn pid(hwnd: HWND) -> u32 {
     let mut p = 0;
@@ -103,9 +106,7 @@ impl Game {
     pub fn is_foreground_game() -> bool {
         is_game(unsafe { GetForegroundWindow() }).unwrap_or(false)
     }
-    /// Inspect has no input path. Clicking the companion window pauses OCR
-    /// until the exact same game is foreground again. All input modes keep
-    /// the unconditional focus checks in guard()/read().
+    /// Switching away from the game pauses recognition.
     pub fn inspect_frame(&self) -> Result<Option<Frame>> {
         if pid(self.hwnd) != self.pid || down(VK_F12) {
             return Err("游戏窗口已关闭或收到急停".into());
@@ -113,7 +114,7 @@ impl Game {
         if unsafe { GetForegroundWindow() } != self.hwnd {
             return Ok(None);
         }
-        let frame = self.read(true);
+        let frame = self.read();
         if unsafe { GetForegroundWindow() } != self.hwnd {
             return Ok(None);
         }
@@ -183,9 +184,9 @@ impl Game {
         }
         Ok(())
     }
-    pub fn read(&self, recognize: bool) -> Result<Frame> {
+    fn read(&self) -> Result<Frame> {
         self.guard()?;
-        // Discard queued pre-action frames.
+        // Discard older frames.
         for _ in 0..2 {
             if let Ok(f) = self.pool.TryGetNextFrame() {
                 let _ = f.Close();
@@ -249,9 +250,6 @@ impl Game {
                 client.extend_from_slice(&bytes[start..start + cw as usize * 4]);
             }
             let mut frame = Frame::normalized(&client, cw as usize, ch as usize, 4, true)?;
-            if !recognize {
-                return Ok(frame);
-            }
             let ocr = self
                 .engine
                 .RecognizeAsync(&bmp)
@@ -274,115 +272,5 @@ impl Game {
             return Ok(frame);
         }
         Err("窗口没有新帧".into())
-    }
-}
-
-impl Game {
-    // Coordinates are supplied only by the private state machine, never IPC.
-    pub(super) fn input(
-        &self,
-        x: i32,
-        y: i32,
-        wheel: i32,
-        allowed: impl Fn() -> bool,
-    ) -> Result<()> {
-        self.guard()?;
-        let [left, top, w, h] = self.geo;
-        let p = POINT {
-            x: left + x * w / W as i32,
-            y: top + y * h / H as i32,
-        };
-        unsafe {
-            if !allowed()
-                || WindowFromPoint(p) != self.hwnd
-                || down(VK_LBUTTON)
-                || down(VK_RBUTTON)
-                || down(VK_F8)
-            {
-                return Err("操作中止，前台状态发生变化".into());
-            }
-            SetCursorPos(p.x, p.y).map_err(err)?;
-            sleep(Duration::from_millis(45));
-            let mut q = POINT::default();
-            GetCursorPos(&mut q).map_err(err)?;
-            self.guard()?;
-            if !allowed()
-                || q.x != p.x
-                || q.y != p.y
-                || WindowFromPoint(q) != self.hwnd
-                || down(VK_F8)
-            {
-                return Err("鼠标已被接管".into());
-            }
-            let event = |flags| INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dwFlags: flags,
-                        mouseData: wheel as u32,
-                        ..Default::default()
-                    },
-                },
-            };
-            let inputs = if wheel != 0 {
-                vec![event(MOUSEEVENTF_WHEEL)]
-            } else {
-                vec![event(MOUSEEVENTF_LEFTDOWN), event(MOUSEEVENTF_LEFTUP)]
-            };
-            if SendInput(&inputs, size_of::<INPUT>() as i32) != inputs.len() as u32 {
-                return Err("Windows 未接受完整输入".into());
-            }
-        }
-        sleep(Duration::from_millis(400));
-        Ok(())
-    }
-}
-
-impl Game {
-    // Numeric bounds only. Never type arbitrary strings, use clipboard data
-    // or submit with Enter. The search state checks both the echo and result.
-    pub(super) fn digits(&self, value: u16, allowed: impl Fn() -> bool) -> Result<()> {
-        if !(1..=2545).contains(&value) {
-            return Err("搜索数值越界".into());
-        }
-        self.guard()?;
-        let [left, top, w, h] = self.geo;
-        let point = POINT {
-            x: left + w / 2,
-            y: top + 974 * h / H as i32,
-        };
-        if !allowed()
-            || unsafe { WindowFromPoint(point) } != self.hwnd
-            || [
-                VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_F8,
-            ]
-            .into_iter()
-            .any(down)
-        {
-            return Err("数值输入已取消".into());
-        }
-        let mut inputs = vec![];
-        for digit in value.to_string().bytes() {
-            for flags in [KEYBD_EVENT_FLAGS::default(), KEYEVENTF_KEYUP] {
-                inputs.push(INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VIRTUAL_KEY(digit as u16),
-                            dwFlags: flags,
-                            ..Default::default()
-                        },
-                    },
-                });
-            }
-        }
-        self.guard()?;
-        if !allowed()
-            || unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) } != inputs.len() as u32
-        {
-            return Err("搜索数值输入中断".into());
-        }
-        sleep(Duration::from_millis(250));
-        Ok(())
     }
 }

@@ -156,8 +156,7 @@ aside select {
   color: #815411;
   border-color: #f0d596;
 }
-.rune-cell.picked,
-.result-cell.swapping {
+.rune-cell.picked {
   background: #155946;
   color: #fff;
   border-color: #155946;
@@ -582,4 +581,333 @@ aside select {
 }
 .compact-review .large-batch .result-cell > span {
   flex-wrap: nowrap;
+}
+
+/* Sorting controls use the same layout in the inventory and results. */
+.sorter,
+.scheme-selector,
+.slot-strip,
+.inventory-tabs,
+.custom-order,
+.custom-order span,
+.order-hint,
+.custom-order button {
+  display: flex;
+  align-items: center;
+}
+.wake-setting {
+  font-size: 13px;
+  color: #536c61;
+}
+.sorter,
+.custom-order {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sorter {
+  max-width: 100%;
+}
+.scheme-selector,
+.slot-strip {
+  background: #f3f7f5;
+  border: 1px solid #d9e4dd;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.scheme-selector {
+  min-width: 0;
+  max-width: 100%;
+}
+.scheme-selector > button,
+.slot-strip button {
+  padding: 0 8px;
+  min-height: 32px;
+  font-size: 13px;
+  color: #2d614e;
+}
+.scheme-selector button:hover,
+.slot-strip button:hover {
+  background: #dfede5;
+}
+.slot-strip button[aria-pressed="true"] {
+  color: white;
+  background: #22634f;
+}
+.review .scheme-selector select {
+  flex: 1;
+  height: 34px;
+  max-width: 390px;
+  border-radius: 0;
+  border-width: 0 1px;
+}
+.custom-order {
+  width: 100%;
+  font-size: 12px;
+}
+.custom-order span {
+  background: #eff5f2;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.custom-order button {
+  padding: 4px 3px;
+  color: #214e40;
+}
+.custom-order button:hover {
+  color: #06885f;
+}
+.custom-order svg {
+  width: 13px;
+}
+.custom-order span select {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  height: 29px;
+}
+.filters {
+  border-block: 1px solid #e6edea;
+  margin: 5px 0;
+  padding: 10px 0;
+}
+.inventory-tabs,
+.order-hint {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.inventory-tabs button,
+.order-hint button {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  background: #edf3ef;
+  color: #315f51;
+}
+.inventory-tabs .sell {
+  color: #a83a2c;
+  background: #fff0ec;
+}
+.inventory-tabs button[aria-pressed="true"] {
+  background: #215f50;
+  color: white;
+}
+.inventory-tabs .sell[aria-pressed="true"] {
+  background: #ac3e33;
+}
+.warehouse-pages {
+  gap: 4px;
+  margin-top: 7px;
+}
+.warehouse-pages p button {
+  color: #12664e;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.warehouse-pages select {
+  font-size: 12px;
+  height: 30px;
+}
+.warehouse-pages button {
+  height: 30px;
+}
+.warehouse .review-tools {
+  margin: 8px 0;
+  padding: 7px 0;
+  gap: 5px;
+}
+.warehouse .rune-board {
+  margin-top: 6px;
+}
+.warehouse .rune-cell {
+  padding: 5px 6px;
+  overflow: hidden;
+  line-height: 1.36;
+}
+.rune-cell i,
+.result-cell i.ancient,
+.result-cell i.wide-only {
+  font-style: normal;
+}
+.rune-cell i.ancient,
+.result-cell i.ancient {
+  color: #673ca1;
+  font-weight: 700;
+}
+.rune-cell.picked .ancient {
+  color: #f4e2ff;
+}
+.rune-cell.kept {
+  background: #e8f6ed;
+  color: #1d5a42;
+  border-color: #acdac0;
+}
+.rune-cell.neutral {
+  background: #f2f5f6;
+  color: #4e625d;
+}
+.rune-cell.dim {
+  opacity: 0.47;
+}
+.rune-cell.changed {
+  box-shadow: inset 0 3px 0 #4692bf;
+}
+.rune-cell > b {
+  display: block;
+  white-space: nowrap;
+}
+.slot-gap {
+  background: repeating-linear-gradient(
+    135deg,
+    #fff,
+    #fff 7px,
+    #f3f6f4 7px,
+    #f3f6f4 9px
+  );
+  border-radius: 7px;
+}
+.order-hint {
+  margin: 8px 0;
+  color: #406657;
+  font-size: 13px;
+}
+.order-hint button {
+  padding: 2px 7px;
+}
+.review-focus,
+.roll-panel {
+  min-width: 0;
+}
+.roll-panel {
+  overflow-x: auto;
+}
+.grind-info {
+  margin: 7px 0 0;
+  font-size: 12px;
+  color: #2d6956;
+}
+@media (max-width: 1180px) {
+  .warehouse .rune-board {
+    gap: 4px;
+  }
+  .rune-cell .wide-only {
+    display: none;
+  }
+  .warehouse .rune-cell {
+    padding: 5px 4px;
+  }
+  .review-focus {
+    grid-template-columns: minmax(0, 1fr) minmax(395px, 1.5fr);
+  }
+  .score-line {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+  .review .scheme-selector select {
+    max-width: 338px;
+  }
+}
+.compact-review .review .scheme-selector select {
+  max-width: 300px;
+}
+.compact-review .review .scheme-selector button,
+.compact-review .slot-strip button {
+  min-height: 28px;
+  padding: 0 4px;
+}
+.compact-review .warehouse .rune-cell {
+  padding: 4px 2px;
+}
+.compact-review .inventory-tabs {
+  gap: 3px;
+}
+.compact-review .inventory-tabs button {
+  font-size: 11px;
+  padding: 4px 5px;
+}
+.compact-review .warehouse .rune-board {
+  gap: 3px;
+}
+.compact-review .warehouse-pages p {
+  font-size: 11px;
+}
+.compact-review .wake-setting {
+  font-size: 11px;
+}
+.compact-review .warehouse-head {
+  gap: 3px;
+}
+.compact-review .warehouse-head > button {
+  display: none;
+}
+.compact-review .review .sorter {
+  gap: 3px;
+}
+.compact-review .warehouse .rune-cell i {
+  font-size: 9px;
+}
+.compact-review .review .warehouse-head .scheme-selector {
+  flex: 1 1 215px;
+}
+.compact-review .review .sorter {
+  flex: 1 1 auto;
+}
+.compact-review .review .result-sort .scheme-selector select {
+  max-width: 265px;
+}
+.compact-review .review .result-sort .sorter > select {
+  max-width: 144px;
+}
+.compact-review .review .result-sort .scheme-selector {
+  flex: 1 1 193px;
+}
+.compact-review .review .warehouse-pages button {
+  padding: 0 2px;
+}
+.compact-review .review .warehouse .rune-cell span {
+  flex-wrap: nowrap;
+}
+.rune-cell .id-end {
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+main:has(.review) .containerMain {
+  padding-top: 14px;
+}
+main:has(.review) header {
+  margin-bottom: 10px;
+}
+.review .review-navigation {
+  margin-bottom: 9px;
+}
+.review .sync-panel {
+  margin-bottom: 7px;
+}
+.compact-review main:has(.review) .containerMain {
+  padding-top: 6px;
+}
+@media (max-width: 1260px) {
+  .rune-cell .id-end {
+    display: none;
+  }
+}
+@media (max-height: 780px) {
+  .review .warehouse {
+    padding-top: 9px;
+  }
+  .review .warehouse .rune-cell {
+    line-height: 1.24;
+    padding-block: 3px;
+  }
+  .review .warehouse .rune-cell span {
+    margin-bottom: 1px;
+  }
+  main:has(.review) header p {
+    display: none;
+  }
+  .review .review-navigation {
+    margin-bottom: 5px;
+  }
 }

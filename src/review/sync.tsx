@@ -11,7 +11,9 @@ export function SyncPanel({
   batch,
   live,
   choose,
+  children,
 }: {
+  children: React.ReactNode;
   account: string;
   folder: string | null;
   monitoring: boolean;
@@ -78,7 +80,7 @@ export function SyncPanel({
   const message =
     error ||
     (!monitoring
-      ? "可直接读屏跟批，或接入 SWEX 自动收结果"
+      ? "选择 SWEX 输出目录，自动接收强化结果"
       : health
         ? syncMessage(health, batch)
         : "正在检查 SWEX 目录…");
@@ -136,7 +138,7 @@ export function SyncPanel({
             AutoSWReview。插件自检无需强化。
           </p>
           <p>
-            已接入时可直接在游戏批量强化。先选批能逐枚跟踪进度。没收到文件时，用「读屏跟批」逐枚打开游戏结果或详情，或导入该账号新整仓补齐。
+            已接入时可直接在游戏批量强化。先选批能逐枚跟踪进度。没收到文件时，可导入该账号新整仓补齐，或用下方的读屏功能核对单枚详情。
           </p>
           <div className="toolbar">
             {!needsFolder && (
@@ -163,6 +165,7 @@ export function SyncPanel({
               </Button>
             )}
           </div>
+          {children}
           {note && <p className="caution">{note}</p>}
         </div>
       )}

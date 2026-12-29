@@ -1,7 +1,7 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Stat {
@@ -276,7 +276,10 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
         .to_string();
     let name = info["wizard_name"].as_str().unwrap_or("召唤师").to_owned();
     let units = data["unit_list"].as_array().ok_or("缺少魔灵列表")?;
-    let mut items = BTreeMap::new();
+    // Preserve the order in the SWEX arrays. String sorting by ID would
+    // turn 2, 11, 3 into 11, 2, 3 and destroy a useful tie breaker.
+    let mut items: Vec<Gear> = Vec::new();
+    let mut positions = HashMap::<String, usize>::new();
     for (key, singular, field) in [
         ("runes", "rune", "rune_id"),
         ("artifacts", "artifact", "artifact_id"),
@@ -291,17 +294,20 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
             .ok_or_else(|| format!("缺少完整仓库 {key}"))?;
         let mut add = |v: &Value, used| -> Result<()> {
             let mut gear = ctx.parse(v, used)?;
-            if let Some(mut prev) = items.insert(gear.id.clone(), gear.clone()) {
+            if let Some(&index) = positions.get(&gear.id) {
+                let prev = &mut items[index];
                 for reason in &prev.protected {
                     if !gear.protected.contains(reason) {
                         gear.protected.push(reason.clone())
                     }
                 }
                 prev.protected = gear.protected.clone();
-                if prev != gear {
+                if *prev != gear {
                     return Err(format!("{} 数据冲突", gear.id));
                 }
-                items.insert(gear.id.clone(), gear);
+            } else {
+                positions.insert(gear.id.clone(), items.len());
+                items.push(gear);
             }
             Ok(())
         };
@@ -325,7 +331,7 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
     Ok(Profile {
         account,
         name,
-        items: items.into_values().collect(),
+        items,
     })
 }
 

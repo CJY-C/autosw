@@ -1,4 +1,4 @@
-import { Config, Row, interval, label } from "./types";
+import { Config, Row, interval, label, fullStats } from "./types";
 
 export function rollSummary(g: Row, c: Config) {
   const a = g.rolls;
@@ -33,6 +33,12 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
     return (
       <p className="mt-4">
         此符文有转换、属性异常或资料不全，无法可靠推算跳数。
+        {g.grind && (
+          <small>
+            现值 → 满精炼　{fullStats(g, c)}　满精炼评分{" "}
+            {g.grind.max_score.toFixed(2)}
+          </small>
+        )}
       </p>
     );
   const single = a.lines.find((s) => s.hits[0] === a.hits);
@@ -45,8 +51,8 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
     <div className="roll-panel">
       <div className="roll-head">
         <b>
-          {g.ancient ? "古代 · " : ""}满跳 <strong>{interval(a.maxed)}</strong>{" "}
-          / {a.hits}
+          {g.ancient ? "远古 · " : "普通 · "}满跳{" "}
+          <strong>{interval(a.maxed)}</strong> / {a.hits}
         </b>
         <b>
           最长连跳 <strong>{interval(a.chain)}</strong>
@@ -93,11 +99,17 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
         <table aria-label="副属性强化明细">
           <thead>
             <tr>
-              {["词条", "单跳上限", "命中", "满跳", "连跳", "当前 → 最高"].map(
-                (k) => (
-                  <th key={k}>{k}</th>
-                ),
-              )}
+              {[
+                "词条",
+                "单跳",
+                "命中",
+                "满跳",
+                "连跳",
+                "裸值上限",
+                "现值 → 满精炼",
+              ].map((k) => (
+                <th key={k}>{k}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -114,16 +126,39 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
                 <td className={s.chain[0] >= 2 ? "strong-hit" : ""}>
                   {interval(s.chain)}
                 </td>
-                <td>
-                  {g.subs[i].base} → <b>{s.ceiling}</b>
+                <td>{s.ceiling}</td>
+                <td
+                  title={
+                    "基础 " + g.subs[i].base + "，已有精炼 +" + g.subs[i].grind
+                  }
+                >
+                  {g.subs[i].base + g.subs[i].grind}
+                  {!!g.grind?.caps[i] && (
+                    <>
+                      {" "}
+                      → <b>{g.subs[i].base + g.grind.caps[i]}</b>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {g.grind && (
+        <p className="grind-info">
+          现值 → 满精炼　评分 {g.score?.toFixed(2)} →{" "}
+          <b>{g.grind.max_score.toFixed(2)}</b>
+          {c.high_standard.enabled && (
+            <>
+              　效率 {g.grind.current_pct.toFixed(1)}% →{" "}
+              <b>{g.grind.max_pct.toFixed(1)}%</b>
+            </>
+          )}
+        </p>
+      )}
       <small>
-        只计已有副属性的强化，排除初始值、新开词条和研磨。最高值假设剩余每跳都满且只加这一条。
+        裸值上限假设剩余每跳都满且只加该条。精炼不计入跳数，满精炼按当前副属性计算。
         {uncertain && "区间表示存在多种可能。"}
       </small>
     </div>

@@ -45,6 +45,11 @@ fn limits(code: i64) -> Option<((i32, i32), (i32, i32))> {
     })
 }
 
+pub(crate) fn roll_cap(code: i64) -> Option<i32> {
+    let ((_, max), _) = limits(code)?;
+    Some(max)
+}
+
 fn stage(g: &Gear) -> usize {
     (g.level.min(12) / 3) as usize
 }
@@ -103,7 +108,7 @@ pub fn analyze(g: &Gear, previous: &[Gear]) -> Option<Rolls> {
         gains: vec![None; hits],
     };
     for stat in &g.subs {
-        let ((_, cap), _) = limits(stat.code)?;
+        let cap = roll_cap(stat.code)?;
         result.lines.push(Line {
             code: stat.code,
             hits: EMPTY,

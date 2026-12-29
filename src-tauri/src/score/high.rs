@@ -13,11 +13,17 @@ pub struct HighStandard {
     pub quality_pct: u8,
     pub efficiency_pct: u8,
     pub effective: Vec<i64>,
+    pub use_grind: bool,
+    pub grind_speed: u8,
+    pub grind_pct: u8,
 }
 impl Default for HighStandard {
     fn default() -> Self {
         Self {
             enabled: true,
+            use_grind: true,
+            grind_speed: 27,
+            grind_pct: 130,
             speed: [5, 10, 15, 19, 22],
             chain: 3,
             quality_pct: 90,
@@ -43,6 +49,9 @@ impl HighStandard {
         {
             return Err("连跳目标须为 2 至 4，百分比须为 1 至 100 的整数".into());
         }
+        if !(1..=37).contains(&self.grind_speed) || !(1..=200).contains(&self.grind_pct) {
+            return Err("满精炼速度须为 1 至 37，满精炼效率须为 1 至 200 的整数".into());
+        }
         if self.effective.is_empty()
             || self.effective.iter().enumerate().any(|(i, k)| {
                 *k >= 100 || !cfg.metrics.contains_key(k) || self.effective[..i].contains(k)
@@ -52,7 +61,7 @@ impl HighStandard {
         }
         Ok(())
     }
-    fn counts(&self, cfg: &Config, code: i64) -> bool {
+    pub(super) fn counts(&self, cfg: &Config, code: i64) -> bool {
         self.effective.contains(&code) && cfg.metrics.get(&code).is_some_and(|m| m.weight > 0.)
     }
 
@@ -92,10 +101,10 @@ impl HighStandard {
                 .max()
                 .unwrap_or_default();
             if speed >= f64::from(need) {
-                reasons.push(format!("高速 · 研磨前速度 {speed} ≥ {need}"));
+                reasons.push(format!("高速 · 精炼前速度 {speed} ≥ {need}"));
                 return None;
             }
-            failed.push(format!("研磨前速度 {speed} < {need}"));
+            failed.push(format!("精炼前速度 {speed} < {need}"));
         }
 
         let hits = self.chain.min(stage as u8);
@@ -135,7 +144,7 @@ impl HighStandard {
                 n => format!("{n} 连跳"),
             };
             reasons.push(format!(
-                "有效连跳 · {name} {hit}，研磨前 {} ≥ {}",
+                "有效连跳 · {name} {hit}，精炼前 {} ≥ {}",
                 s.base,
                 (max * f64::from(self.quality_pct) / 100.).ceil()
             ));

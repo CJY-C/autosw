@@ -1,6 +1,7 @@
 import { RollPanel, rollSummary } from "./rolls";
-import { eligible } from "./automation";
-import { useState } from "react";
+import { initialOrder, warehouse, noFilter, orderLabel } from "./batch";
+import { useOrder } from "./review/sort";
+import { useState, useMemo } from "react";
 import {
   Search,
   Download,
@@ -21,6 +22,7 @@ import {
   desc,
   fmt,
   csv,
+  assessmentText,
 } from "./types";
 export const badge = (a: string) => (
   <span className={"badge a" + actions.indexOf(a)}>{a}</span>
@@ -48,7 +50,10 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
         )}
         <div className="summary my-6">
           <div>
-            {badge(g.action)}
+            {badge(g.action)}{" "}
+            {g.kind === "符文" &&
+              g.assessment &&
+              "品质评估 · " + assessmentText(g)}
             <h1 className="mt-2">
               {fmt(g.score)} <small> / 评分线 {g.cut}</small>
             </h1>
@@ -56,12 +61,12 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
           {c.high_standard.enabled && g.effective_pct != null && (
             <div>
               多属性效率 {g.effective_pct.toFixed(1)}%
-              <small>高标准 · 研磨前</small>
+              <small>高标准 · 精炼前</small>
             </div>
           )}
           {(g.potential != null || g.action === "强化") && (
             <div>
-              {g.potential != null && "潜力上限 " + fmt(g.potential)}
+              {g.potential != null && "强化上限 " + fmt(g.potential)}
               {g.action === "强化" && <small>建议强化至 +{g.target}</small>}
             </div>
           )}
@@ -80,7 +85,7 @@ function Detail({ g, c, close }: { g: Row; c: Config; close: () => void }) {
               </b>
               <strong>{fmt(g.parts[i])}</strong>
               <small>
-                ({Number(s.base.toFixed(2))} + {s.grind} 研磨) ÷ {m?.avg ?? "?"}{" "}
+                ({Number(s.base.toFixed(2))} + {s.grind} 精炼) ÷ {m?.avg ?? "?"}{" "}
                 × {m?.weight ?? "?"}
               </small>
             </div>
@@ -101,19 +106,21 @@ export function Items({
   mark,
   download,
   initial,
-  enqueue,
+  account,
 }: {
   report: Report;
   page: number;
   mark: (ids: string[]) => void;
   download: (s: string) => void;
   initial: string;
-  enqueue: (ids: string[]) => void;
+  account: string;
 }) {
   const [q, query] = useState(""),
     [group, setGroup] = useState(""),
     [action, choose] = useState(initial),
-    [sort, order] = useState("高分优先"),
+    [sort, order] = useState(page === 2 ? "高分优先" : "仓库顺序"),
+    [origin, pickOrigin] = useState(""),
+    [level, setLevel] = useState(""),
     [marked, only] = useState(false),
     [rollFilter, setRollFilter] = useState(""),
     [pageNo, go] = useState(0);
@@ -122,6 +129,14 @@ export function Items({
   const c = r.config,
     marks = new Set(r.marks),
     sel = new Set(selected);
+  const [scheme] = useOrder(account, "warehouse", r.config, initialOrder);
+  const positions = useMemo(
+    () =>
+      new Map(
+        warehouse(r.items, noFilter, scheme).map((x) => [x.g.id, x.position]),
+      ),
+    [r.items, scheme],
+  );
   const base = r.items.filter((g) =>
     page === 1
       ? g.kind === "符文"
@@ -137,6 +152,9 @@ export function Items({
   const rows = base.filter(
     (g) =>
       (!marked || marks.has(g.id)) &&
+      (!origin ||
+        (g.kind === "符文" && !!g.ancient === (origin === "ancient"))) &&
+      (!level || (g.kind === "符文" && g.level === +level)) &&
       (!rollFilter ||
         (!!g.rolls &&
           (rollFilter === "full"
@@ -169,12 +187,20 @@ export function Items({
           ? (g.rolls?.chain[0] ?? -1)
           : sort === "速度优先"
             ? (g.subs.find((s) => s.code === 8)?.base ?? -1)
-            : sort === "强化等级"
+            : sort === "强化度降序" || sort === "强化度升序"
               ? g.level
               : sort === "潜力优先"
                 ? (g.potential ?? -1)
                 : (g.score ?? -1);
-  rows.sort((a, b) => (by(b) - by(a)) * (sort === "低分优先" ? -1 : 1));
+  const pos = (g: Row) => positions.get(g.id) ?? Number.MAX_SAFE_INTEGER;
+  rows.sort((a, b) =>
+    sort === "仓库顺序"
+      ? pos(a) - pos(b)
+      : sort === "满精炼得分"
+        ? (b.grind?.max_score ?? -1) - (a.grind?.max_score ?? -1)
+        : (by(b) - by(a)) *
+          (sort === "低分优先" || sort === "强化度升序" ? -1 : 1),
+  );
   const max = Math.max(0, Math.ceil(rows.length / 40) - 1),
     idx = Math.min(max, pageNo),
     slice = rows.slice(idx * 40, idx * 40 + 40);
@@ -215,9 +241,11 @@ export function Items({
         )}
         <select value={sort} onChange={(e) => order(e.target.value)}>
           {[
+            ...(page === 2 ? [] : ["仓库顺序", "满精炼得分"]),
             "高分优先",
             "低分优先",
-            "强化等级",
+            "强化度升序",
+            "强化度降序",
             "潜力优先",
             ...(page === 2
               ? []
@@ -227,19 +255,42 @@ export function Items({
           ))}
         </select>
         {page !== 2 && (
-          <select
-            aria-label="筛选强化表现"
-            value={rollFilter}
-            onChange={(e) => setRollFilter(e.target.value)}
-          >
-            <option value="">全部强化表现</option>
-            <option value="full">至少 1 次满跳</option>
-            <option value="none">确定无满跳</option>
-            <option value="2">至少 2 连跳</option>
-            <option value="3">至少 3 连跳</option>
-            <option value="4">4 连跳</option>
-            <option value="spread">多跳但没有连跳</option>
-          </select>
+          <>
+            <select
+              aria-label="筛选符文类型"
+              value={origin}
+              onChange={(e) => pickOrigin(e.target.value)}
+            >
+              <option value="">全部类型</option>
+              <option value="normal">普通符文</option>
+              <option value="ancient">远古符文</option>
+            </select>
+            <select
+              aria-label="筛选符文强化度"
+              value={level}
+              onChange={(e) => setLevel(e.target.value)}
+            >
+              <option value="">全部强化度</option>
+              {Array.from({ length: 16 }, (_, i) => (
+                <option key={i} value={i}>
+                  +{i}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="筛选强化表现"
+              value={rollFilter}
+              onChange={(e) => setRollFilter(e.target.value)}
+            >
+              <option value="">全部强化表现</option>
+              <option value="full">至少 1 次满跳</option>
+              <option value="none">确定无满跳</option>
+              <option value="2">至少 2 连跳</option>
+              <option value="3">至少 3 连跳</option>
+              <option value="4">4 连跳</option>
+              <option value="spread">多跳但没有连跳</option>
+            </select>
+          </>
         )}
         <Button
           variant={marked ? "default" : "outline"}
@@ -255,24 +306,23 @@ export function Items({
           className="ml-auto"
           variant="outline"
           disabled={!rows.length}
-          onClick={() => download(csv(active.length ? active : rows, c))}
+          onClick={() =>
+            download(csv(active.length ? active : rows, c, positions))
+          }
         >
           <Download />
           导出 {active.length || rows.length} 件
         </Button>
       </div>
+      {sort === "仓库顺序" && (
+        <small>
+          全仓预排 · {orderLabel(scheme, false)}
+          。格位按未筛选的全仓计算，出售前请核对属性。
+        </small>
+      )}
       {!!active.length && (
         <div className="toolbar mb-3">
           已选 {active.length} 件
-          {page !== 2 && (
-            <Button
-              disabled={active.length > 3 || !active.every(eligible)}
-              title="仅限 1 至 3 枚低于 +12、未研磨的强化候选。+15 可在批量复评中跟踪"
-              onClick={() => enqueue(active.map((g) => g.id))}
-            >
-              加入自动化
-            </Button>
-          )}
           <Button variant="outline" onClick={() => tag(true)}>
             批量标记
           </Button>
@@ -331,6 +381,9 @@ export function Items({
                   {title(g)} +{g.level}
                 </b>
                 <small>
+                  {sort === "仓库顺序" &&
+                    positions.has(g.id) &&
+                    "#" + positions.get(g.id) + " · "}
                   {ranks[g.quality]} · {g.id.split("-")[1]}
                 </small>
               </td>
@@ -345,6 +398,7 @@ export function Items({
               </td>
               <td>
                 <b>{fmt(g.score)}</b>
+                {g.grind && <small>满炼 {fmt(g.grind.max_score)}</small>}
                 {(c.high_standard.enabled || sort === "多属性效率优先") &&
                   g.effective_pct != null && (
                     <small title="多属性效率">
@@ -355,6 +409,10 @@ export function Items({
               <td>
                 {badge(g.action)}
                 {g.action === "强化" && " +" + g.target}
+                {g.assessment && g.kind === "符文" && (
+                  <small>{assessmentText(g)}</small>
+                )}
+                {g.grind?.required && <small>需精炼</small>}
               </td>
             </tr>
           ))}

@@ -71,15 +71,6 @@ impl Store {
             .map_err(err)
             .map(|s| s.unwrap_or(0) * 1000)
     }
-    pub fn snapshot_id(&self, account: &str) -> Result<i64> {
-        self.0
-            .query_row(
-                "SELECT id FROM snapshots WHERE account=? ORDER BY id DESC LIMIT 1",
-                [account],
-                |r| r.get(0),
-            )
-            .map_err(err)
-    }
     pub fn open(path: &Path) -> Result<Self> {
         let c = Connection::open(path).map_err(err)?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY, account TEXT NOT NULL,name TEXT NOT NULL,time INTEGER DEFAULT(unixepoch()),data TEXT NOT NULL,delta TEXT NOT NULL);
@@ -303,12 +294,16 @@ impl Store {
                 .unwrap_or_default(),
         };
         cfg.validate()?;
+        let marked: std::collections::HashSet<_> = marks.iter().collect();
         let items: Vec<Row> = p
             .items
             .into_iter()
-            .map(|gear| Row {
-                decision: book.evaluate(&cfg, &gear),
-                gear,
+            .map(|gear| {
+                let mut decision = book.evaluate(&cfg, &gear);
+                if marked.contains(&gear.id) && gear.kind == "符文" {
+                    decision.protect(&["本地已标记".to_owned()]);
+                }
+                Row { decision, gear }
             })
             .collect();
         let mut q = self
