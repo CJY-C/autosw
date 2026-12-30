@@ -17,33 +17,9 @@ import { Current } from "./sheet";
 import { Inventory } from "./inventory";
 import "./rta.css";
 
-export function useLocal<T>(key: string, initial: T) {
-  const [state, set] = useState<T>(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem(key) ?? "null");
-      if (
-        v != null &&
-        typeof v === typeof initial &&
-        Array.isArray(v) === Array.isArray(initial)
-      )
-        return v;
-    } catch {
-      /* A damaged draft must not prevent opening the account. */
-    }
-    return initial;
-  });
-  return [
-    state,
-    (value: T) => {
-      set(value);
-      try {
-        localStorage.setItem(key, JSON.stringify(value));
-      } catch {
-        /* Session only. */
-      }
-    },
-  ] as const;
-}
+import { useLocal } from "./useLocal";
+import { TeamPage } from "./team";
+import { UsersRound } from "lucide-react";
 
 function UnitTitle({
   u,
@@ -122,6 +98,13 @@ export function RtaPage({
           魔灵与配装
         </Button>
         <Button
+          variant={tab === "team" ? "default" : "outline"}
+          onClick={() => show("team")}
+        >
+          <UsersRound />
+          联合配装
+        </Button>
+        <Button
           variant={tab === "crafts" ? "default" : "outline"}
           onClick={() => show("crafts")}
         >
@@ -134,6 +117,18 @@ export function RtaPage({
       </div>
       {tab === "crafts" ? (
         <Inventory r={r} />
+      ) : tab === "team" && members.length ? (
+        <TeamPage
+          account={account}
+          r={r}
+          aliases={aliases}
+          byId={byId}
+          owners={owners}
+          options={options}
+          change={change}
+          targets={targets}
+          save={saveTarget}
+        />
       ) : !members.length ? (
         <section className="empty">
           <h2>需要魔灵资料</h2>

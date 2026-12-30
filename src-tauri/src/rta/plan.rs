@@ -1,6 +1,6 @@
 use super::{
     panel::{self, pieces, set_no, Bonus},
-    search::{self, Candidate},
+    search::Candidate,
     Panel, Stats, Unit,
 };
 use crate::{
@@ -23,6 +23,7 @@ pub struct Target {
     pub locks: [Option<String>; 6],
     pub min: Stats,
     pub focus: usize,
+    pub boost: f64,
 }
 impl Default for Target {
     fn default() -> Self {
@@ -34,6 +35,7 @@ impl Default for Target {
             locks: Default::default(),
             min: [0; 8],
             focus: 3,
+            boost: 0.,
         }
     }
 }
@@ -45,6 +47,9 @@ pub struct Request {
     pub min_level: i64,
     pub borrow: bool,
     pub finish: bool,
+    pub leader: i32,
+    pub tower: i32,
+    pub spacing: i32,
 }
 impl Default for Request {
     fn default() -> Self {
@@ -53,6 +58,9 @@ impl Default for Request {
             min_level: 12,
             borrow: false,
             finish: false,
+            leader: 0,
+            tower: 15,
+            spacing: 0,
         }
     }
 }
@@ -102,6 +110,7 @@ pub struct Preview {
 pub struct Plan {
     pub revision: u64,
     pub previews: Vec<Preview>,
+    pub team: super::team::Team,
 }
 
 pub(super) fn main_allowed(slot: i64, c: i64) -> bool {
@@ -133,7 +142,8 @@ impl Target {
         if total > 6 {
             return Err(format!("已选套装共需 {total} 枚，超过六个号位"));
         }
-        if self.focus >= 8
+        if !(0.0..=100.0).contains(&self.boost)
+            || self.focus >= 8
             || self
                 .min
                 .iter()
@@ -246,19 +256,51 @@ impl<'a> Goal<'a> {
     }
 }
 
+impl Request {
+    pub(super) fn goals<'a>(&'a self, data: &'a Snapshot) -> Result<Vec<Goal<'a>>> {
+        if !(1..=super::team::MAX).contains(&self.members.len()) {
+            return Err("请选择 1 至 6 只魔灵".into());
+        }
+        if !matches!(self.min_level, 0 | 3 | 6 | 9 | 12 | 15)
+            || !(0..=100).contains(&self.leader)
+            || !(0..=15).contains(&self.tower)
+            || !(0..=100).contains(&self.spacing)
+        {
+            return Err("最低强化度或出手顺序设置无效".into());
+        }
+        let mut units = HashSet::new();
+        let mut reserved = HashSet::new();
+        for t in &self.members {
+            if !units.insert(&t.id) {
+                return Err("同一个魔灵实例无法加入两次".into());
+            }
+            for id in t.locks.iter().flatten() {
+                if !reserved.insert(id) {
+                    return Err(format!("{id} 被重复固定，请先解除其中一处"));
+                }
+            }
+        }
+        self.members
+            .iter()
+            .map(|t| Goal::new(data, self, t))
+            .collect()
+    }
+}
+
 impl Snapshot {
     pub fn plan(&self, request: Request) -> Result<Plan> {
-        if request.members.len() != 1 {
-            return Err("请选择一只魔灵".into());
-        }
-        if !matches!(request.min_level, 0 | 3 | 6 | 9 | 12 | 15) {
-            return Err("最低强化度无效".into());
-        }
-        let goal = Goal::new(self, &request, &request.members[0])?;
-        let pool = search::candidates(&goal, &HashSet::new());
+        let goals = request.goals(self)?;
+        let pools = super::team::search_all(&goals);
+        let previews = goals
+            .iter()
+            .zip(&pools)
+            .map(|(goal, p)| p.preview(goal))
+            .collect();
+        let team = super::team::assign(&goals, &pools);
         Ok(Plan {
             revision: self.revision,
-            previews: vec![pool.preview(&goal)],
+            previews,
+            team,
         })
     }
 }

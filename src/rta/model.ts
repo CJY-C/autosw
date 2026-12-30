@@ -121,9 +121,11 @@ export type Target = {
   locks: (string | null)[];
   min: Stats;
   focus: number;
+  boost?: number;
 };
 export type Options = { min_level: number; borrow: boolean; finish: boolean };
-export type Request = Options & { members: Target[] };
+export type Timing = { leader: number; tower: number; spacing: number };
+export type Request = Options & { members: Target[] } & Partial<Timing>;
 export type Build = {
   ids: string[];
   panel: Panel;
@@ -141,7 +143,39 @@ export type Preview = {
   notes: string[];
   choices: Build[];
 };
-export type Plan = { revision: number; previews: Preview[] };
+export type Gap = {
+  member: number;
+  kind: "slot" | "pin" | "stat" | "fixed" | "order" | "combination";
+  slot: number;
+  group: string;
+  main: number;
+  stat: number | null;
+  short: number;
+  current: number;
+  need: number;
+  limit: number;
+  ancient_limit: number;
+  available: number;
+  busy: number;
+};
+export type Team = {
+  builds: (Build | null)[];
+  complete: number;
+  met: number;
+  spacing_loss: number;
+  compared: number;
+  turns: {
+    id: string;
+    speed: number;
+    tick: number;
+    bar: number;
+    tied: boolean;
+    repeat: boolean;
+  }[];
+  contests: { rune: string; members: number[]; assigned: number | null }[];
+  gaps: Gap[];
+};
+export type Plan = { revision: number; previews: Preview[]; team: Team };
 export const defaults: Options = {
   min_level: 12,
   borrow: false,
@@ -194,4 +228,43 @@ export function projected(g: Row, finish: boolean): Row {
   if (!finish || g.level < 12 || g.level === 15) return g;
   const max = [0, 2448, 63, 160, 63, 160, 63, 0, 42, 58, 80, 64, 64];
   return { ...g, value: max[g.main], level: 15 };
+}
+
+export function moveMember(ids: string[], at: number, step: 1 | -1) {
+  const to = at + step;
+  if (to < 0 || to >= ids.length || !ids[at]) return ids;
+  const next = ids.slice();
+  [next[at], next[to]] = [next[to], next[at]];
+  return next;
+}
+export function initialSquad(members: Member[]) {
+  const ready = members.filter(
+    (u) => u.base && !u.arena.conflict && u.style !== 5,
+  );
+  const priorities = ready.filter(isPriority);
+  return (priorities.length ? priorities : ready).slice(0, 4).map((u) => u.id);
+}
+export function shortfall(g: Gap) {
+  if (g.kind === "slot") return "缺少可用符文";
+  if (g.kind === "pin") return "固定符文已缺失或与条件冲突";
+  if (g.kind === "combination")
+    return "没有可同时分配的组合，请放宽套装或更改固定号位";
+  const stat = g.stat === null ? "" : statNames[g.stat];
+  if (g.kind === "fixed")
+    return stat + "差 " + g.short + "，已有主属性或固定号位限制，请先调整条件";
+  const head = (g.kind === "order" ? "出手顺序差 " : stat + "差 ") + g.short;
+  if (g.need > g.ancient_limit)
+    return head + "，单枚不足以补齐，需要多件共同提升";
+  return (
+    head +
+    "，副" +
+    stat +
+    (g.stat != null && g.stat < 3 ? "%" : "") +
+    " ≥ " +
+    g.need +
+    "（当前 " +
+    g.current +
+    "，含精炼）" +
+    (g.need > g.limit ? "，仅远古可达" : "")
+  );
 }

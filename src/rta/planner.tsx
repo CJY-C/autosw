@@ -15,6 +15,7 @@ import {
   Panel,
 } from "./model";
 import { Sheet, RuneCard } from "./sheet";
+import { Gaps } from "./summary";
 import { usePlan } from "./usePlan";
 
 export type Lookups = { byId: Map<string, Row>; owners: Map<string, string> };
@@ -165,6 +166,13 @@ export function Planner({
       )}
       {error && <p className="rta-warn">{error}</p>}
       {p && <SearchNotes p={p} />}
+      {plan && (
+        <Gaps
+          gaps={plan.team.gaps}
+          names={[owners.get(u.id) ?? u.name]}
+          c={r.config}
+        />
+      )}
       {p && b && (
         <>
           <div className="rta-line my-2">

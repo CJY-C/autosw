@@ -1,10 +1,13 @@
 //! Offline SWEX import and RTA planning. Storage uses instance IDs throughout:
 //! two copies of the same monster must never share a slot or user preference.
 mod craft;
+mod gaps;
 mod names;
 mod panel;
 mod plan;
 mod search;
+mod team;
+mod timing;
 use crate::gear::{id, int, Gear};
 pub(crate) use craft::Consumption;
 pub use craft::Craft;

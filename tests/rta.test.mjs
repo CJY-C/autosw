@@ -49,3 +49,23 @@ test("预升满仅计算 +12 至 +14 主属性，不改原件", () => {
   assert.equal(g.level, 12);
   assert.equal(projected({ ...g, level: 9 }, true).level, 9);
 });
+import { moveMember, shortfall, initialSquad } from "../src/rta/model.ts";
+test("队伍只取有基础数据的常用实例，移动后 ID 稳定", () => {
+  const ids = initialSquad(units.map((u) => ({ ...u, base: [10000] })));
+  assert.deepEqual(ids, ["1", "2"]);
+  assert.deepEqual(moveMember(ids, 1, -1), ["2", "1"]);
+  assert.equal(moveMember(ids, 0, -1), ids);
+});
+test("需求超过普通上限会区分远古和需要多件", () => {
+  const gap = {
+    kind: "stat",
+    stat: 3,
+    short: 10,
+    current: 26,
+    need: 36,
+    limit: 35,
+    ancient_limit: 37,
+  };
+  assert.match(shortfall(gap), /仅远古/);
+  assert.match(shortfall({ ...gap, need: 38 }), /多件/);
+});
