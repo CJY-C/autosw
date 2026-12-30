@@ -173,6 +173,9 @@ export function ReviewPage({
           {error}
         </div>
       )}
+      {r.tracking?.error && (
+        <div className="alert error">RTA 目标暂停 · {r.tracking.error}</div>
+      )}
       <SyncPanel
         account={account}
         folder={folder}
@@ -210,6 +213,7 @@ export function ReviewPage({
             account={account}
             key={selected.number}
             batch={selected}
+            roster={r.roster}
             c={r.config}
             latest={selected === latest}
             busy={busy}

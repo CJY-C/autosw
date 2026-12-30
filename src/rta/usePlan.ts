@@ -10,12 +10,24 @@ export function usePlan(
 ) {
   const [answer, set] = useState<{
     key: string;
+    inputs?: string;
     plan?: Plan;
     error?: string;
   }>();
   const key = request
     ? JSON.stringify({ account, revision, request, marks })
     : "";
+  // All three single-unit previews share the same search. Changing only
+  // the chosen variant must not collapse the sheet while its advice loads.
+  const inputs =
+    request?.members.length === 1
+      ? JSON.stringify({
+          account,
+          revision,
+          request: { ...request, variant: 0 },
+          marks,
+        })
+      : "";
   useEffect(() => {
     if (!key) return;
     let active = true;
@@ -26,7 +38,7 @@ export function usePlan(
           if (active)
             set(
               plan.revision === revision
-                ? { key, plan }
+                ? { key, plan, inputs }
                 : { key, error: "仓库已变化，等待最新快照" },
             );
         })
@@ -38,7 +50,14 @@ export function usePlan(
       active = false;
       window.clearTimeout(timer);
     };
-  }, [key]);
-  if (!key || key !== answer?.key) return { pending: !!key };
+  }, [key, inputs]);
+  if (!key || key !== answer?.key)
+    return {
+      pending: !!key,
+      previous:
+        inputs && inputs === answer?.inputs
+          ? answer.plan?.previews[0]
+          : undefined,
+    };
   return { pending: false, plan: answer.plan, error: answer.error };
 }

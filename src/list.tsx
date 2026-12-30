@@ -409,10 +409,17 @@ export function Items({
               <td>
                 {badge(g.action)}
                 {g.action === "强化" && " +" + g.target}
+                {g.rta && (
+                  <small className="strong-hit" title={g.rta.reason}>
+                    {g.rta.trial ? "RTA 试升" : "RTA 入选"}
+                  </small>
+                )}
                 {g.assessment && g.kind === "符文" && (
                   <small>{assessmentText(g)}</small>
                 )}
-                {g.grind?.required && <small>需精炼</small>}
+                {g.grind?.required && (
+                  <small>{g.grind.stock?.verdict ?? "需精炼"}</small>
+                )}
               </td>
             </tr>
           ))}

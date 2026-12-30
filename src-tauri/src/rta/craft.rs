@@ -78,6 +78,10 @@ fn range(gem: bool, ancient: bool, code: i64, grade: usize) -> Option<[i32; 2]> 
     Some([lo, hi + if ancient { extra } else { 0 }])
 }
 
+pub(super) fn gem_limit(code: i64, ancient: bool) -> Option<i32> {
+    Some(range(true, ancient, code, 4)?[1])
+}
+
 pub(super) fn read(stacks: &[Value]) -> (Vec<Craft>, usize) {
     let mut seen = HashSet::new();
     let duplicate: HashSet<_> = stacks
@@ -101,37 +105,129 @@ pub(super) fn read(stacks: &[Value]) -> (Vec<Craft>, usize) {
     (crafts, skipped)
 }
 
+// LiveSync stamps the server response, while AutoSWReview stamps the
+// file locally. Pair the two sources one-to-one by outcome and file time.
+// A second try from the same source still costs a stone, even on no gain.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct Receipt {
+    stack: String,
+    rune: i64,
+    level: i64,
+    lines: Vec<[i64; 4]>,
+    modified: u64,
+    live: Option<u64>,
+    review: Option<u64>,
+}
+
+impl Receipt {
+    fn new(stack: &str, v: &Value, modified: u64) -> Option<Self> {
+        let r = &v["rune"];
+        let lines = r["sec_eff"].as_array()?;
+        if lines.is_empty() || lines.len() > 4 {
+            return None;
+        }
+        let mut stats = Vec::new();
+        for x in lines {
+            let code = int(&x[0])?;
+            if code != 0 {
+                stats.push([code, int(&x[1])?, int(&x[2])?, int(&x[3])?]);
+            }
+        }
+        if stats.is_empty() {
+            return None;
+        }
+        Some(Self {
+            stack: stack.to_owned(),
+            rune: id(&r["rune_id"])?,
+            level: int(&r["upgrade_curr"])?,
+            lines: stats,
+            modified,
+            live: None,
+            review: None,
+        })
+    }
+    fn same_result(&self, x: &Self) -> bool {
+        self.stack == x.stack
+            && self.rune == x.rune
+            && self.level == x.level
+            && self.lines == x.lines
+    }
+    fn stamp(&mut self, live: bool) -> &mut Option<u64> {
+        if live {
+            &mut self.live
+        } else {
+            &mut self.review
+        }
+    }
+}
 #[derive(Default, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Consumption {
-    // The same AmplifyRune result can appear twice, via two local plugins.
-    // Count only explicit stack IDs, and only once per timestamp.
     spent: BTreeMap<String, (u32, u64)>,
     uncertain: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recent: Vec<Receipt>,
+    #[serde(default)]
+    retired_through: u64,
 }
 impl Consumption {
-    pub(crate) fn observe(&mut self, roster: &super::Roster, v: &Value, at: u64) -> bool {
-        if !roster.crafts_known {
+    pub(crate) fn invalidate(&mut self) -> bool {
+        !std::mem::replace(&mut self.uncertain, true)
+    }
+    pub(crate) fn observe(
+        &mut self,
+        roster: &super::Roster,
+        v: &Value,
+        at: u64,
+        modified: u64,
+    ) -> bool {
+        if !roster.crafts_known || modified <= self.retired_through {
             return false;
         }
-        let key = id(&v["craft_id"])
+        let Some(key) = id(&v["craft_id"])
             .or_else(|| id(&v["craft_item_id"]))
-            .map(|n| n.to_string());
-        if key
-            .as_ref()
-            .and_then(|id| self.spent.get(id))
-            .is_some_and(|(_, time)| *time >= at)
-        {
-            return false;
-        }
-        let Some(c) = roster.crafts.iter().find(|c| Some(&c.id) == key.as_ref()) else {
-            return !std::mem::replace(&mut self.uncertain, true);
+            .map(|n| n.to_string())
+        else {
+            return self.invalidate();
         };
-        let entry = self.spent.entry(c.id.clone()).or_default();
-        if entry.1 >= at {
+        if let Some(mut receipt) =
+            Receipt::new(&key, v, modified).filter(|_| v["action"] == "amplify_rune")
+        {
+            let live = v["type"] == "raw";
+            if self
+                .recent
+                .iter_mut()
+                .any(|x| x.same_result(&receipt) && *x.stamp(live) == Some(at))
+            {
+                return false;
+            }
+            for earlier in &mut self.recent {
+                if earlier.modified.abs_diff(modified) <= 2000
+                    && earlier.same_result(&receipt)
+                    && earlier.stamp(live).is_none()
+                {
+                    *earlier.stamp(live) = Some(at);
+                    earlier.modified = earlier.modified.max(modified);
+                    // Persist the pairing even if the rune itself did not change.
+                    return true;
+                }
+            }
+            *receipt.stamp(live) = Some(at);
+            if self.recent.len() >= 32 {
+                // The watcher replays the entire live directory on launch.
+                // Do not charge old events again once their receipts age out.
+                let retired = self.recent.remove(0);
+                self.retired_through = self.retired_through.max(retired.modified);
+            }
+            self.recent.push(receipt);
+        } else if self.spent.get(&key).is_some_and(|(_, time)| *time >= at) {
             return false;
         }
+        if !roster.crafts.iter().any(|c| c.id == key) {
+            return self.invalidate();
+        }
+        let entry = self.spent.entry(key).or_default();
         entry.0 = entry.0.saturating_add(1);
-        entry.1 = at;
+        entry.1 = entry.1.max(at);
         true
     }
     pub(crate) fn apply(&self, r: &mut super::Roster) {

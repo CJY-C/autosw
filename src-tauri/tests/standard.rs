@@ -489,3 +489,74 @@ fn different_combinations_include_critical_damage_control_and_three_lines() {
     });
     assert_eq!(cfg.evaluate(&three).action, "出售");
 }
+
+#[test]
+fn single_rune_stock_matches_types_subtracts_existing_grind_and_never_assumes_purchase() {
+    use autosw::rta::Craft;
+    for (target, available, verdict) in [
+        (27, false, "现有石不足"),
+        (27, true, "现有石需出高值"),
+        (25, true, "现有石最低值可达标"),
+    ] {
+        let mut g = rune(15, &[(8, 21), (2, 12), (11, 6), (9, 5)]);
+        g.ancient = true;
+        g.subs[0].grind = 3.;
+        let mut p = profile(g);
+        p.roster.crafts_known = true;
+        let stone = Craft {
+            id: "123".into(),
+            group: "暴走".into(),
+            code: 8,
+            quality: 5,
+            ancient: true,
+            universal: false,
+            gem: false,
+            amount: 2,
+            range: [4, 6],
+        };
+        p.roster.crafts = vec![
+            Craft {
+                id: "1".into(),
+                ancient: false,
+                universal: true,
+                group: "万能".into(),
+                ..stone.clone()
+            },
+            Craft {
+                id: "2".into(),
+                gem: true,
+                range: [7, 11],
+                ..stone.clone()
+            },
+            Craft {
+                id: "3".into(),
+                group: "迅速".into(),
+                ..stone.clone()
+            },
+        ];
+        if available {
+            p.roster.crafts.push(stone)
+        }
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        s.save(p).unwrap();
+        let mut cfg = Config::default();
+        cfg.high_standard.grind_speed = target;
+        let r = s.report("101", Some(cfg)).unwrap();
+        let d = &r.items[0].decision;
+        assert_eq!(d.action, "保留");
+        let stock = d.grind.as_ref().unwrap().stock.as_ref().unwrap();
+        assert_eq!(stock.verdict, Some(verdict));
+        assert!(d.reasons.iter().any(|r| r.contains(verdict)));
+        assert!(d.reasons.iter().all(|r| !r.contains("未核对")));
+        if available {
+            let line = stock.lines[0].as_ref().unwrap();
+            assert_eq!(line.stack, "123");
+            assert_eq!(line.after, [25, 27]);
+            assert!((stock.scores[0] - d.score.unwrap() - 0.3).abs() < 1e-9);
+            assert!((stock.scores[1] - d.score.unwrap() - 0.9).abs() < 1e-9);
+        } else {
+            assert!(stock.lines.iter().all(Option::is_none));
+            assert_eq!(stock.scores, [d.score.unwrap(); 2]);
+        }
+    }
+}

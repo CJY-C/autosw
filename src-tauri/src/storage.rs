@@ -35,6 +35,7 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct Report {
+    pub tracking: Option<crate::rta::Tracked>,
     pub roster: crate::rta::View,
     pub review: Review,
     pub items: Vec<Row>,
@@ -250,7 +251,8 @@ impl Store {
     /// Previewing unsaved thresholds must not mutate the account or its batch.
     pub fn preview_rules(&self, account: &str, mut config: Config) -> Result<RulePreview> {
         config.validate()?;
-        let (p, book, marks) = self.inventory(account)?;
+        let (p, mut book, marks) = self.inventory(account)?;
+        book.prepare(&p, &marks);
         let marks: std::collections::HashSet<_> = marks.into_iter().collect();
         let mut totals = |enabled| {
             config.high_standard.enabled = enabled;
@@ -286,7 +288,14 @@ impl Store {
             .map(Option::unwrap_or_default)
     }
     pub fn report(&self, account: &str, config: Option<Config>) -> Result<Report> {
-        let (p, book, marks) = self.inventory(account)?;
+        let (p, mut book, marks) = self.inventory(account)?;
+        let previous_sets = book.last_sets.clone();
+        let tracking = book.prepare(&p, &marks);
+        if book.last_sets != previous_sets {
+            // Cache only the last complete recommendations. This does not
+            // change the inventory or invalidate the current review revision.
+            self.store_book(account, &book)?;
+        }
         let key = format!("config:{account}");
         let cfg = match config {
             Some(c) => {
@@ -334,6 +343,7 @@ impl Store {
             });
         }
         Ok(Report {
+            tracking,
             roster,
             review: book.view(&cfg, &items, &marks),
             items,

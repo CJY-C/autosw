@@ -61,6 +61,37 @@ pub(crate) fn roll_cap(code: i64) -> Option<i32> {
 fn stage(g: &Gear) -> usize {
     (g.level.min(12) / 3) as usize
 }
+/// Feasibility only for the optimizer, where many passes reuse a rune.
+/// Combine possible counts per line without enumerating their order.
+/// A converted line may have erased any of the original hits.
+pub(crate) fn feasible_values(g: &Gear) -> bool {
+    let initial = (g.quality - 1) as usize;
+    let total = stage(g).min(initial);
+    let mut attainable = 1u16;
+    for s in &g.subs {
+        let Some((normal, ancient)) = limits(s.code) else {
+            return false;
+        };
+        let value = s.base as i32;
+        let mut next = 0;
+        for hits in 0..=total {
+            let (lo, hi) = if !g.ancient {
+                normal
+            } else if hits == 0 && stage(g) > initial {
+                (normal.0, ancient.1)
+            } else {
+                ancient
+            };
+            if s.converted
+                || (lo + normal.0 * hits as i32..=hi + normal.1 * hits as i32).contains(&value)
+            {
+                next |= attainable << hits;
+            }
+        }
+        attainable = next;
+    }
+    attainable & (1 << total) != 0
+}
 fn valid(g: &Gear) -> bool {
     g.kind == "符文"
         && g.stars == 6

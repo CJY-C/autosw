@@ -195,6 +195,27 @@ export function RangeOptions({
         />{" "}
         +12 起按 +15 预览
       </label>
+      <label>
+        回购预算{" "}
+        <input
+          type="number"
+          min={0}
+          placeholder="整仓余额"
+          value={o.budget ?? ""}
+          onChange={(e) =>
+            change({
+              ...o,
+              budget:
+                e.target.value === ""
+                  ? null
+                  : Math.min(
+                      Number.MAX_SAFE_INTEGER,
+                      Math.max(0, Math.floor(+e.target.value)),
+                    ),
+            })
+          }
+        />
+      </label>
     </div>
   );
 }

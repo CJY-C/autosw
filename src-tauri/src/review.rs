@@ -78,6 +78,18 @@ pub(crate) struct Book {
     ledger: lifecycle::Ledger,
     #[serde(default)]
     consumption: crate::rta::Consumption,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tracking: Option<crate::rta::Tracking>,
+    // Only the last complete set per tracked member. A missing roster or
+    // temporarily missing slot must not silently clear a no-sale decision.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) last_sets: BTreeMap<String, [String; 6]>,
+    #[serde(skip)]
+    pub(crate) deferred: std::collections::BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) needs: BTreeMap<String, crate::rta::Need>,
+    #[serde(skip)]
+    pub(crate) stones: crate::score::stock::Index,
 }
 
 #[derive(Serialize)]
@@ -211,6 +223,8 @@ impl Book {
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
         );
+        self.stones.annotate(cfg, g, &mut d);
+        self.consider_need(cfg, g, &mut d);
         self.guard(g, &mut d);
         d
     }
@@ -278,6 +292,14 @@ impl Book {
                 &gear,
                 history.get(&gear.id).map(Vec::as_slice).unwrap_or_default(),
             );
+            if !screen
+                && current
+                    .get(gear.id.as_str())
+                    .is_some_and(|cur| same_stats(cur, &gear))
+            {
+                self.stones.annotate(cfg, &gear, &mut decision);
+                self.consider_need(cfg, &gear, &mut decision);
+            }
             self.guard(&gear, &mut decision);
             Row { decision, gear }
         };
@@ -488,6 +510,9 @@ impl Store {
     }
     pub(crate) fn save_book(&self, account: &str, b: &mut Book) -> Result<()> {
         b.revision += 1;
+        self.store_book(account, b)
+    }
+    pub(crate) fn store_book(&self, account: &str, b: &Book) -> Result<()> {
         self.put(
             &format!("review:{account}"),
             &serde_json::to_string(&b).map_err(err)?,

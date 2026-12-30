@@ -34,6 +34,8 @@ pub(super) struct Sale {
     trail: Vec<Gear>,
     advice: String,
     listed: Option<u64>,
+    #[serde(default)]
+    disputed: bool,
     price: Option<u64>,
     rid: Option<String>,
     pub(super) restored: Option<u64>,
@@ -54,6 +56,22 @@ pub struct SaleView {
     pub conflict: Option<String>,
 }
 impl Book {
+    pub(crate) fn offers(&self) -> Vec<crate::rta::Offer> {
+        self.ledger
+            .sales
+            .values()
+            .filter(|s| {
+                s.restored.is_none()
+                    && s.listed.is_some()
+                    && !s.disputed
+                    && !self.ledger.holds.contains_key(&s.gear.id)
+            })
+            .map(|s| crate::rta::Offer {
+                gear: s.gear.clone(),
+                price: s.price,
+            })
+            .collect()
+    }
     pub(crate) fn protected_purchase(&self, id: &str) -> bool {
         self.ledger.sales.get(id).is_some_and(|s| s.guard)
     }
@@ -74,7 +92,15 @@ impl Book {
                     gear: s.gear.clone(),
                 },
                 advice: s.advice.clone(),
-                conflict: self.ledger.holds.get(&s.gear.id).map(|h| h.reason.clone()),
+                conflict: self
+                    .ledger
+                    .holds
+                    .get(&s.gear.id)
+                    .map(|h| h.reason.clone())
+                    .or_else(|| {
+                        s.disputed
+                            .then(|| "回购列表与出售时属性不符，请重新核对".into())
+                    }),
             })
             .collect();
         out.sort_by_key(|s| {
@@ -126,6 +152,7 @@ impl Book {
                 trail: self.trails.remove(id).unwrap_or_default(),
                 advice,
                 listed: None,
+                disputed: false,
                 price: None,
                 rid: None,
                 restored: None,
@@ -174,9 +201,24 @@ impl Book {
             {
                 continue;
             }
+            if self
+                .ledger
+                .sales
+                .get(&id)
+                .and_then(|s| s.listed)
+                .is_some_and(|t| t > at)
+            {
+                continue;
+            }
             let old = self.sold(&id);
             let g = gear::event_rune(raw, old)?;
             if old.is_some_and(|a| !same_stats(a, &g)) {
+                if let Some(s) = self.ledger.sales.get_mut(&id) {
+                    changed |= !s.disputed;
+                    s.disputed = true;
+                    s.listed = None;
+                    s.price = None;
+                }
                 continue;
             }
             let sale = self.ledger.sales.entry(id).or_insert_with(|| Sale {
@@ -185,6 +227,7 @@ impl Book {
                 trail: vec![],
                 advice: "仅有回购列表，无出售前评分".into(),
                 listed: None,
+                disputed: false,
                 price: None,
                 rid: None,
                 restored: None,
@@ -197,6 +240,7 @@ impl Book {
             let price = super::events::positive(&row["price"]);
             let rid = super::events::positive(&row["rid"]).map(|n| n.to_string());
             if sale.listed != Some(at) || sale.price != price || sale.rid != rid {
+                sale.disputed = false;
                 sale.listed = Some(at);
                 sale.price = price;
                 sale.rid = rid;
@@ -262,6 +306,7 @@ impl Book {
                     trail.push(s.gear.clone())
                 }
             }
+            s.disputed = false;
             s.restored = Some(at);
             s.listed = None;
             s.guard = true;
@@ -311,6 +356,7 @@ impl Book {
             trail: vec![],
             advice: "旧版无完整出售记录".into(),
             listed: None,
+            disputed: false,
             price: None,
             rid: None,
             restored: None,

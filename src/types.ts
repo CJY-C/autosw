@@ -29,6 +29,7 @@ export const roleNames = {
 export type Role = keyof typeof roleNames;
 export const roles = Object.keys(roleNames) as Role[];
 export type Row = {
+  rta?: import("./rta/model").Need;
   fits: { role: Role; points: number }[];
   split: {
     role: Role;
@@ -46,6 +47,15 @@ export type Row = {
     current_pct: number;
     max_pct: number;
     required: boolean;
+    stock?: {
+      verdict: string | null;
+      scores: [number, number];
+      lines: ({
+        stack: string;
+        amount: number;
+        after: [number, number];
+      } | null)[];
+    };
   } | null;
   ancient?: boolean;
   id: string;
@@ -151,6 +161,7 @@ export type Sale = {
   conflict: string | null;
 };
 export type Report = {
+  tracking?: import("./rta/model").Tracked | null;
   roster: import("./rta/model").Roster;
   review: {
     revision: number;
@@ -217,6 +228,26 @@ export const fullStats = (g: Row, c: Config) =>
       );
     })
     .join(" / ");
+export function ownedGrinds(g: Row, c: Config) {
+  const data = g.grind?.stock;
+  if (!data) return "";
+  const parts = data.lines.flatMap((stone, i) => {
+    if (!stone) return [];
+    const [lo, hi] = stone.after;
+    return [
+      label(c, g.subs[i].code) +
+        " → " +
+        lo +
+        (lo === hi ? "" : "～" + hi) +
+        " (#" +
+        stone.stack +
+        " ×" +
+        stone.amount +
+        ")",
+    ];
+  });
+  return parts.join(" / ") || "无可提升的匹配精炼石";
+}
 export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
   const lines = [
     [
@@ -234,6 +265,9 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
       "精炼后效率现值（%）",
       "满精炼效率（%）",
       "需精炼才能达标",
+      "现有精炼石（仅看本枚）",
+      "现有石评分范围",
+      "库存达标判断",
       "受保护符文评估",
       "潜力",
       "多属性效率（%）",
@@ -244,6 +278,7 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
       "满跳次数",
       "最长连跳",
       "副属性强化明细（不含精炼）",
+      "RTA 用途",
       "建议",
       "建议目标",
       "理由",
@@ -263,6 +298,9 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
       g.grind ? fmt(g.grind.current_pct) : "",
       g.grind ? fmt(g.grind.max_pct) : "",
       g.grind?.required ? "是" : "",
+      ownedGrinds(g, c),
+      g.grind?.stock?.scores.map(fmt).join("～") ?? "",
+      g.grind?.stock?.verdict ?? "",
       g.kind === "符文" ? (assessmentText(g) ?? "") : "",
       fmt(g.potential),
       fmt(g.effective_pct),
@@ -290,6 +328,7 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
             s.ceiling,
         )
         .join(" / ") ?? "",
+      g.rta?.reason ?? "",
       g.action,
       g.action === "强化" ? "+" + g.target : "",
       g.reasons.join("，"),

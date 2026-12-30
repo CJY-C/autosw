@@ -21,7 +21,10 @@ import { Overview } from "./summary";
 import { usePlan } from "./usePlan";
 import { useLocal } from "./useLocal";
 
+import { Adopt } from "./advice";
+import { Apply } from "./model";
 export function TeamPage({
+  actions,
   account,
   r,
   aliases,
@@ -32,6 +35,7 @@ export function TeamPage({
   options,
   change,
 }: Lookups & {
+  actions: Apply;
   account: string;
   r: Report;
   aliases: Aliases;
@@ -283,6 +287,16 @@ export function TeamPage({
                     finish={options.finish}
                   />
                 </>
+              )}
+              {request && (
+                <Adopt
+                  r={r}
+                  request={request}
+                  plan={plan}
+                  actions={actions}
+                  owners={owners}
+                  byId={byId}
+                />
               )}
               <small className="mt-3">
                 按单人候选和备选方案联合搜索，可能有更优解。点击队员查看六件装备或固定其中一枚。预览保持已穿神器与遗物，不会写入游戏。

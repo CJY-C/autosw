@@ -58,19 +58,24 @@ pub(super) fn usable(g: &Gear) -> bool {
         && main_allowed(g.slot, g.main)
         && main_stat(g.main, g.level) == Some(g.value)
         && panel::valid_stats(g)
+        && g.warnings
+            .iter()
+            .all(|w| matches!(w.as_str(), "锁定状态未知" | "缺少完整 RTA 装备信息"))
+        && g.innate.is_none_or(|(c, n)| {
+            c != g.main
+                && crate::rolls::initial_cap(c, g.ancient).is_some_and(|cap| n <= f64::from(cap))
+        })
         && g.subs.len() == (g.level / 3).max(g.quality - 1).min(4) as usize
         && g.subs.iter().enumerate().all(|(i, s)| {
             valid_line(g, s.code)
                 && s.grind <= f64::from(grind::cap(s.code, g.ancient))
-                && s.base
-                    <= match s.code {
-                        1 => 2500.,
-                        3 | 5 => 150.,
-                        _ => 60.,
-                    }
+                && (!s.converted
+                    || super::craft::gem_limit(s.code, g.ancient)
+                        .is_some_and(|cap| s.base <= f64::from(cap)))
                 && !g.subs[..i].iter().any(|p| p.code == s.code)
         })
         && g.subs.iter().filter(|s| s.converted).count() <= 1
+        && crate::rolls::feasible_values(g)
 }
 fn valid_line(g: &Gear, c: i64) -> bool {
     c != g.main
@@ -100,11 +105,10 @@ impl Goal<'_> {
         (score, loss)
     }
     pub fn permitted(&self, g: &Gear) -> bool {
-        if !usable(g)
-            || self.data.blocked.contains(&g.id)
-            || g.level < self.request.min_level
-            || !self.target.matches_slot(g)
-        {
+        g.level >= self.request.min_level && self.can_use(g)
+    }
+    pub fn can_use(&self, g: &Gear) -> bool {
+        if !usable(g) || self.data.blocked.contains(&g.id) || !self.target.matches_slot(g) {
             return false;
         }
         if g.arena_owner.is_none() && g.protected.iter().any(|s| s == "RTA 装备") {

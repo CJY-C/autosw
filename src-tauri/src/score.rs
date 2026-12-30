@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 pub(crate) mod grind;
 mod high;
 mod roles;
+pub(crate) mod stock;
 pub use grind::Grind;
 pub use high::HighStandard;
 pub use roles::{Fit, Role, Split, ROLES};
@@ -137,6 +138,8 @@ impl Default for Config {
 }
 #[derive(Serialize)]
 pub struct Decision {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rta: Option<crate::rta::Need>,
     pub grind: Option<Grind>,
     pub fits: Vec<Fit>,
     pub split: Option<Split>,
@@ -164,7 +167,7 @@ impl Decision {
     }
 }
 impl Rule {
-    fn matches(&self, g: &Gear) -> bool {
+    pub(crate) fn matches(&self, g: &Gear) -> bool {
         (self.group.is_empty() || self.group == g.group)
             && (self.slot == 0 || (g.kind == "符文" && self.slot == g.slot))
             && (self.quality == 0 || self.quality == g.quality)
@@ -219,7 +222,7 @@ impl Config {
         }
         Ok(())
     }
-    fn below_cutoff(
+    pub(crate) fn below_cutoff(
         &self,
         g: &Gear,
         score: Option<f64>,
@@ -435,7 +438,7 @@ impl Config {
                     reasons.clear();
                     reasons.push(why);
                     if grind.as_ref().is_some_and(|p| p.required) {
-                        reasons.push("需进一步精炼才达标，未核对精炼石库存".into());
+                        reasons.push(grind::NO_STOCK.into());
                     }
                     pass
                 } else if let Some(p) = combo.filter(|p| {
@@ -468,6 +471,7 @@ impl Config {
             reasons.push("副属性已定型，升至 +15 只提升主属性".into());
         }
         let mut decision = Decision {
+            rta: None,
             fits,
             split,
             grind,

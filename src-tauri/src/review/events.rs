@@ -39,6 +39,7 @@ pub fn is_event(v: &Value) -> bool {
             "upgrade_rune"
                 | "upgrade_runes"
                 | "sell_rune"
+                | "sell_craft"
                 | "repurchase_rune"
                 | "rune_buyback_list"
                 | "unequip_rune"
@@ -331,8 +332,21 @@ impl Store {
                     }
                 }
             }
+            // LiveSync only reports stack IDs here. Do not guess the quantity sold.
+            "sell_craft" => {
+                changed = p.roster.crafts_known && b.consumption.invalidate();
+            }
             "sell_rune" => {
                 let cfg = self.saved_config(&account)?;
+                if b.tracking.is_some() {
+                    let marks: Vec<String> = serde_json::from_str(
+                        &self
+                            .get(&format!("marks:{account}"))?
+                            .unwrap_or_else(|| "[]".into()),
+                    )
+                    .map_err(err)?;
+                    b.prepare(&p, &marks);
+                }
                 for id in ids(&v["rune_id_list"])? {
                     if let Some(g) = current.get(id.as_str()) {
                         changed |= b.sell(g, at, &cfg);
@@ -412,7 +426,7 @@ impl Store {
                 for id in keys {
                     if let Some(g) = current.get(id.as_str()) {
                         if action != "reappraise_rune" {
-                            changed |= b.consumption.observe(&p.roster, v, at);
+                            changed |= b.consumption.observe(&p.roster, v, at, modified);
                         }
                         if action == "amplify_rune" && v["rune"].is_object() {
                             let raw = &v["rune"];

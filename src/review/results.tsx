@@ -29,6 +29,7 @@ import {
   resultOrder,
   verdict,
 } from "../batch";
+import { Cost } from "./cost";
 import { Focus, subString } from "./shared";
 import { useOrder, Sorter } from "./sort";
 
@@ -36,6 +37,7 @@ const shortId = (id: string) => id.split("-").at(-1);
 const cls = (action: string) =>
   "a" + (actions.includes(action) ? actions.indexOf(action) : 5);
 type ResultProps = {
+  roster: import("../rta/model").Roster;
   account: string;
   batch: Batch;
   c: Config;
@@ -48,6 +50,7 @@ type ResultProps = {
 export function Results({
   account,
   batch: b,
+  roster,
   c,
   latest,
   stop,
@@ -257,6 +260,13 @@ export function Results({
               跟踪 +{goal} · {picks.length} 枚
             </Button>
           </div>
+          <Cost
+            roster={roster}
+            levels={picks.map(
+              (p) => sorted[p.position - 1].entry.after?.level ?? -1,
+            )}
+            goal={goal}
+          />
           <p>
             {adjusting ? (
               "点格子调整是否带入下一档。灰色格不可选。"
@@ -390,6 +400,11 @@ export function Results({
                             : "序 " + position}
                     </b>
                     <strong>
+                      {g.rta && !e.sold && !e.issue && (
+                        <i className="wide-only">
+                          {g.rta.trial ? "试升" : "RTA"} ·{" "}
+                        </i>
+                      )}
                       {added.has(g.id)
                         ? "手选"
                         : action === "等待" && b.goal

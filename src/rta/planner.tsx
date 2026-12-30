@@ -119,7 +119,10 @@ export function Proposed({
     </div>
   );
 }
+import { Adopt } from "./advice";
+import { Apply } from "./model";
 export function Planner({
+  actions,
   account,
   r,
   u,
@@ -130,6 +133,7 @@ export function Planner({
   byId,
   owners,
 }: Lookups & {
+  actions: Apply;
   account: string;
   r: Report;
   u: Member;
@@ -139,13 +143,14 @@ export function Planner({
   change: (v: Options) => void;
 }) {
   const [mode, choose] = useState(0);
-  const { pending, error, plan } = usePlan(
+  const request = { ...o, members: [t], variant: mode };
+  const { pending, error, plan, previous } = usePlan(
     account,
     r.review.revision,
-    { ...o, members: [t] },
+    request,
     r.marks,
   );
-  const p = plan?.previews[0],
+  const p = plan?.previews[0] ?? previous,
     b = p?.choices[mode];
   const modes = ["综合推荐", statNames[t.focus] + "优先", "少换装"];
   return (
@@ -159,7 +164,7 @@ export function Planner({
         <RangeOptions options={o} change={change} />
       </details>
       <Pins u={u} t={t} save={save} byId={byId} />
-      {pending && (
+      {pending && !previous && (
         <p className="py-4" role="status">
           正在比较可用组合…
         </p>
@@ -187,6 +192,7 @@ export function Planner({
                 </button>
               ))}
             </div>
+            {pending && <small role="status">更新材料与去留建议…</small>}
             {mode !== 0 && p.choices[0].ids.join(",") === b.ids.join(",") && (
               <small>与综合推荐相同</small>
             )}
@@ -216,6 +222,16 @@ export function Planner({
             RTA。本地标记及冲突符文不参与。预览不会改变游戏或出售建议。
           </small>
         </>
+      )}
+      {plan && (
+        <Adopt
+          r={r}
+          request={request}
+          plan={plan}
+          actions={actions}
+          owners={owners}
+          byId={byId}
+        />
       )}
     </>
   );

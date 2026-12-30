@@ -13,12 +13,14 @@ export function Buyback({
   release: (id: string) => void;
 }) {
   const receipts = r.review.sales ?? [];
+  const offers = new Map(r.tracking?.advice.purchases.map((x) => [x.id, x]));
   const [filter, set] = useState("all");
   const [id, pick] = useState("");
   const [text, find] = useState("");
   const tags = [
     ["all", "出售记录"],
     ["available", "可回购"],
+    ...(offers.size ? [["rta", "RTA 补缺"]] : []),
     ["returned", "已回购"],
     ["conflict", "待核对"],
   ];
@@ -31,9 +33,12 @@ export function Buyback({
         : eligible(s)
           ? "available"
           : "unconfirmed";
+  const scope = filter === "rta" && !offers.size ? "all" : filter;
   const rows = receipts.filter(
     (s) =>
-      (filter === "all" || status(s) === filter) &&
+      (scope === "all" ||
+        status(s) === scope ||
+        (scope === "rta" && offers.has(s.row.id))) &&
       [s.row.id, title(s.row), label(r.config, s.row.main)]
         .join(" ")
         .includes(text.trim()),
@@ -58,14 +63,21 @@ export function Buyback({
         {tags.map(([k, label]) => (
           <Button
             key={k}
-            variant={filter === k ? "default" : "outline"}
+            variant={scope === k ? "default" : "outline"}
             onClick={() => {
               set(k);
               pick("");
             }}
           >
             {label}{" "}
-            {receipts.filter((s) => k === "all" || status(s) === k).length}
+            {
+              receipts.filter(
+                (s) =>
+                  k === "all" ||
+                  status(s) === k ||
+                  (k === "rta" && offers.has(s.row.id)),
+              ).length
+            }
           </Button>
         ))}
       </div>
@@ -97,7 +109,9 @@ export function Buyback({
                       ? "回购保护中"
                       : "已回购"
                     : s.listed
-                      ? "可回购"
+                      ? offers.has(s.row.id)
+                        ? "RTA 补缺"
+                        : "可回购"
                       : "未确认"}
               </b>
               <small>
@@ -130,6 +144,19 @@ export function Buyback({
           </div>
           <p className="my-1">出售时　{selected.advice}</p>
           {selected.listed && <p>列表确认　{stamp(selected.listed / 1000)}</p>}
+          {offers.has(selected.row.id) && r.tracking && (
+            <p className="strong-hit">
+              RTA 补缺 ·{" "}
+              {
+                r.roster.members.find(
+                  (m) => m.id === offers.get(selected.row.id)?.unit,
+                )?.name
+              }{" "}
+              · 建议组合共 {offers.size} 枚，合计{" "}
+              {r.tracking.advice.buy_cost.toLocaleString()} 蓝水。
+              面板按整组买回估算，完整方案请在「RTA 配装 → 当前需求」核对。
+            </p>
+          )}
           {selected.conflict && <p className="caution">{selected.conflict}</p>}
           {active && (
             <p>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Cost } from "./cost";
 import { Check, ChevronLeft, ChevronRight, Clock3 } from "lucide-react";
 import { Button } from "../button";
 import { Report, Row, ranks, originName, title, label } from "../types";
@@ -41,20 +42,24 @@ const views = [
   "出售",
   "+15 出售",
   "+15 保留",
+  "RTA 需求",
   "保护",
   "复核",
 ] as const;
 type View = (typeof views)[number];
 function includes(g: Row, key: View) {
   if (key === "全部") return true;
+  if (key === "RTA 需求") return !!g.rta;
   if (key.startsWith("+15")) return g.level === 15 && g.action === key.slice(4);
   return g.action === key;
 }
 function cellLabel(g: Row, marked: boolean) {
   if (marked) return "已标记";
+  const grindLabel =
+    g.grind?.stock?.verdict === "现有石不足" ? "·缺石" : "·待炼";
   if (g.action === "强化")
-    return "升+" + g.target + (g.grind?.required ? "·待炼" : "");
-  if (g.action === "保留" && g.grind?.required) return "保留·待炼";
+    return "升+" + g.target + (g.grind?.required ? grindLabel : "");
+  if (g.action === "保留" && g.grind?.required) return "保留" + grindLabel;
   if (g.action === "保护") {
     if (g.protected.includes("已装备")) return "已装备";
     if (g.assessment === "出售") return "保护·未达标";
@@ -414,20 +419,22 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
         </div>
       )}
       <div className="inventory-tabs">
-        {views.map((k) => {
-          const count = cells.filter((x) => includes(x.g, k)).length;
-          return (
-            <button
-              key={k}
-              aria-pressed={k === view}
-              onClick={() => selectView(k)}
-              className={k.endsWith("出售") ? "sell" : ""}
-              disabled={!count && view !== k}
-            >
-              {k} <b>{count}</b>
-            </button>
-          );
-        })}
+        {views
+          .filter((k) => k !== "RTA 需求" || r.tracking)
+          .map((k) => {
+            const count = cells.filter((x) => includes(x.g, k)).length;
+            return (
+              <button
+                key={k}
+                aria-pressed={k === view}
+                onClick={() => selectView(k)}
+                className={k.endsWith("出售") ? "sell" : ""}
+                disabled={!count && view !== k}
+              >
+                {k} <b>{count}</b>
+              </button>
+            );
+          })}
       </div>
       {choosing && !open && (
         <>
@@ -515,6 +522,11 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
               <Clock3 /> 等待结果 · {picks.length}/30
             </Button>
           </div>
+          <Cost
+            roster={r.roster}
+            levels={picks.map((x) => x.g.level)}
+            goal={goal}
+          />
           <p>点格勾选，按 ID 跟踪。改筛选会清空勾选，换排序会重新计算格位。</p>
           {!!selection.ids.length && selection.revision !== revision && (
             <p className="caution">仓库有更新，原勾选已失效。</p>
@@ -653,6 +665,9 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
               <span>
                 #{position}
                 {tie ? "≈" : ""}
+                {g.rta && (
+                  <i className="wide-only">{g.rta.trial ? "试升" : "RTA"}</i>
+                )}
                 {on ? (
                   <Check />
                 ) : (

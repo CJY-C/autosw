@@ -31,6 +31,8 @@ pub struct Team {
     pub contests: Vec<Contest>,
     pub gaps: Vec<Gap>,
     pub compared: usize,
+    #[serde(skip)]
+    pub(super) assignment: Assignment,
 }
 
 fn pins(goals: &[Goal], index: usize) -> HashSet<usize> {
@@ -73,7 +75,7 @@ pub(super) fn search_all(goals: &[Goal]) -> Vec<Pool> {
     pools
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub(super) struct Assignment {
     pub picks: [Option<Candidate>; MAX],
     met: usize,
@@ -316,7 +318,14 @@ pub(super) fn assign(goals: &[Goal], pools: &[Pool]) -> Team {
     let mut winner = Assignment::default();
     let mut wanted = BTreeMap::<usize, Vec<usize>>::new();
     for (i, (goal, pool)) in goals.iter().zip(pools).enumerate() {
-        if let Some(c) = pool.best(goal, 0) {
+        if let Some(c) = pool.best(
+            goal,
+            if goals.len() == 1 {
+                goal.request.variant
+            } else {
+                0
+            },
+        ) {
             for k in c.ids {
                 wanted.entry(k).or_default().push(i)
             }
@@ -399,5 +408,6 @@ pub(super) fn assign(goals: &[Goal], pools: &[Pool]) -> Team {
         contests,
         gaps,
         compared,
+        assignment: winner,
     }
 }

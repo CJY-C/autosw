@@ -242,10 +242,16 @@ pub(super) fn find(goals: &[Goal], chosen: &Assignment) -> Vec<Gap> {
                 out.push(stat_gap(i, g, c, stat, n, "stat", &busy))
             }
         }
-        if g.request.spacing > 0 && i + 1 < goals.len() {
-            if let Some(next) = &chosen.picks[i + 1] {
+        if g.request.spacing > 0 {
+            if let Some((j, next)) = chosen
+                .picks
+                .iter()
+                .enumerate()
+                .skip(i + 1)
+                .find_map(|(j, p)| p.as_ref().map(|n| (j, n)))
+            {
                 let short =
-                    timing::combat(&goals[i + 1], next) + g.request.spacing - timing::combat(g, c);
+                    timing::combat(&goals[j], next) + g.request.spacing - timing::combat(g, c);
                 if short > 0 {
                     out.push(stat_gap(i, g, c, 3, short, "order", &busy))
                 }

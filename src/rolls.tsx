@@ -1,4 +1,12 @@
-import { Config, Row, interval, label, fullStats, roleNames } from "./types";
+import {
+  Config,
+  Row,
+  interval,
+  label,
+  fullStats,
+  ownedGrinds,
+  roleNames,
+} from "./types";
 
 export function rollSummary(g: Row, c: Config) {
   const a = g.rolls;
@@ -34,6 +42,21 @@ export function rollSummary(g: Row, c: Config) {
   );
 }
 
+function StockInfo({ g, c }: { g: Row; c: Config }) {
+  const stock = g.grind?.stock;
+  if (!stock) return null;
+  const [low, high] = stock.scores;
+  return (
+    <small className="owned-grinds">
+      现有精炼石 · {ownedGrinds(g, c)}
+      {high > (g.score ?? 0) && (
+        <>
+          　评分 {low.toFixed(2)}～{high.toFixed(2)}，按本枚独占估算
+        </>
+      )}
+    </small>
+  );
+}
 export function RollPanel({ g, c }: { g: Row; c: Config }) {
   if (g.kind !== "符文") return null;
   const a = g.rolls;
@@ -47,6 +70,7 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
             {g.grind.max_score.toFixed(2)}
           </small>
         )}
+        <StockInfo g={g} c={c} />
       </p>
     );
   const single = a.lines.find((s) => s.hits[0] === a.hits);
@@ -187,6 +211,7 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
           )}
         </p>
       )}
+      <StockInfo g={g} c={c} />
       <small>
         裸值上限假设剩余每跳都满且只加该条。精炼不计入跳数，满精炼按当前副属性计算。
         {uncertain && "区间表示存在多种可能。"}

@@ -33,7 +33,7 @@ pub struct Gear {
     pub protected: Vec<String>,
     pub warnings: Vec<String>,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Profile {
     pub account: String,
     pub name: String,

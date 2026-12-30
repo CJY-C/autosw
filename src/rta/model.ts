@@ -59,6 +59,7 @@ export type Roster = {
   members: Member[];
   crafts: Craft[];
   mana: number | null;
+  upgrade_cost: number[];
   runes_known: boolean;
   artifacts_known: boolean;
   crafts_known: boolean;
@@ -123,9 +124,17 @@ export type Target = {
   focus: number;
   boost?: number;
 };
-export type Options = { min_level: number; borrow: boolean; finish: boolean };
+export type Options = {
+  min_level: number;
+  borrow: boolean;
+  finish: boolean;
+  budget?: number | null;
+};
 export type Timing = { leader: number; tower: number; spacing: number };
-export type Request = Options & { members: Target[] } & Partial<Timing>;
+export type Request = Options & {
+  members: Target[];
+  variant?: number;
+} & Partial<Timing>;
 export type Build = {
   ids: string[];
   panel: Panel;
@@ -175,7 +184,12 @@ export type Team = {
   contests: { rune: string; members: number[]; assigned: number | null }[];
   gaps: Gap[];
 };
-export type Plan = { revision: number; previews: Preview[]; team: Team };
+export type Plan = {
+  revision: number;
+  previews: Preview[];
+  team: Team;
+  advice: Advice;
+};
 export const defaults: Options = {
   min_level: 12,
   borrow: false,
@@ -267,4 +281,69 @@ export function shortfall(g: Gap) {
     "，含精炼）" +
     (g.need > g.limit ? "，仅远古可达" : "")
   );
+}
+
+export type Need = {
+  id: string;
+  unit: string;
+  level: number;
+  stage: number | null;
+  mana: number;
+  trial: boolean;
+  reason: string;
+};
+export type Purchase = {
+  id: string;
+  unit: string;
+  price: number;
+  before: Stats | null;
+  after: Stats;
+};
+export type Work = {
+  unit: string;
+  id: string;
+  stack: string;
+  from: number;
+  before: number;
+  after: [number, number];
+  low: Stats;
+  high: Stats;
+  optional: boolean;
+};
+export type Advice = {
+  needs: Need[];
+  purchases: Purchase[];
+  work: Work[];
+  buy_met: number;
+  buy_complete: number;
+  unknown_prices: number;
+  over_budget: number;
+  stock_mana: number | null;
+  budget: number | null;
+  trial_cost: number;
+  next_cost: number;
+  buy_cost: number;
+  craft_note: string | null;
+};
+export type Tracking = { request: Request; excluded: string[] };
+export type Tracked = {
+  settings: Tracking;
+  deferred: string[];
+  advice: Advice;
+  error: string | null;
+  complete: number;
+  met: number;
+};
+export type Apply = { saving: boolean; apply: (t: Tracking | null) => void };
+export function powerCost(cost: number[], levels: number[], target: number) {
+  if (
+    !cost ||
+    cost.length !== 16 ||
+    !Number.isInteger(target) ||
+    target > 15 ||
+    target < 1 ||
+    levels.some((n) => !Number.isInteger(n) || n < 0 || n >= target)
+  )
+    return null;
+  return levels.reduce((sum, n) => sum + cost[target] - cost[n], 0);
 }

@@ -121,3 +121,71 @@ fn old_snapshot_and_incomplete_rta_are_distinguishable_from_empty() {
     assert!(!v.info.runes_known);
     assert_eq!(v.members[0].arena.runes[0], None);
 }
+
+#[test]
+fn identical_grinds_pair_across_plugins_but_cost_one_each_for_repeated_attempts() {
+    for live_first in [true, false] {
+        let s = db(fixture());
+        let t = millis(SystemTime::now()) + 10;
+        let mut rune = fixture()["runes"][0].clone();
+        rune["sec_eff"][0][3] = json!(5);
+        let mut inputs = Vec::new();
+        for attempt in 0..2 {
+            for live in [live_first, !live_first] {
+                let modified = t + attempt * 300 + inputs.len() as u64;
+                let mut e = json!({"wizard_id":ACCOUNT,"timestamp":modified,"action":"amplify_rune","rune":rune,"craft_id":"7000"});
+                if live {
+                    e["type"] = json!("raw");
+                    e["timestamp"] = json!(modified + 137);
+                    e["craft_id"] = json!(7000);
+                    e["rune"]["sec_eff"][0]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!(0));
+                }
+                s.import_event(&e, modified).unwrap();
+                inputs.push((e, modified));
+                let r = s.report(ACCOUNT, None).unwrap().roster.info;
+                assert_eq!(u64::from(r.used), attempt + 1);
+                assert!(!r.crafts_uncertain);
+            }
+        }
+        for (event, time) in inputs {
+            assert!(!s.import_event(&event, time).unwrap().1);
+        }
+        let r = s.report(ACCOUNT, None).unwrap().roster.info;
+        assert_eq!(r.used, 2);
+        assert!(!r.crafts_uncertain);
+        assert!(!r.crafts.iter().any(|c| c.id == "7000"));
+    }
+}
+#[test]
+fn missing_quantity_suspends_inventory_until_next_profile() {
+    let s = db(fixture());
+    let t = millis(SystemTime::now()) + 1;
+    let sale = json!({"wizard_id":ACCOUNT,"action":"sell_craft","craft_id_list":[7000]});
+    assert!(s.import_event(&sale, t).unwrap().1);
+    let r = s.report(ACCOUNT, None).unwrap().roster.info;
+    assert!(r.crafts_uncertain);
+    assert_eq!(r.used, 0);
+    assert_eq!(r.crafts[0].amount, 2);
+}
+
+#[test]
+fn replaying_a_long_live_directory_never_recharges_old_stones() {
+    let mut f = fixture();
+    f["rune_craft_item_list"][0]["amount"] = json!(50);
+    let s = db(f.clone());
+    let t = millis(SystemTime::now()) + 1;
+    let event =
+        json!({"wizard_id":ACCOUNT,"action":"amplify_rune","rune":f["runes"][0],"craft_id":7000});
+    for pass in 0..2 {
+        for i in 0..40 {
+            assert_eq!(s.import_event(&event, t + i * 400).unwrap().1, pass == 0);
+        }
+    }
+    let r = s.report(ACCOUNT, None).unwrap().roster.info;
+    assert_eq!(r.used, 40);
+    assert_eq!(r.crafts[0].amount, 10);
+    assert!(!r.crafts_uncertain);
+}

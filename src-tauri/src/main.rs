@@ -96,6 +96,15 @@ async fn report(state: State<'_, App>, account: String, config: Option<Config>) 
     state.store()?.report(&account, config)
 }
 #[tauri::command]
+async fn rta_track(
+    state: State<'_, App>,
+    account: String,
+    revision: u64,
+    value: Option<autosw::rta::Tracking>,
+) -> Result<()> {
+    state.store()?.set_tracking(&account, revision, value)
+}
+#[tauri::command]
 async fn rta_plan(
     state: State<'_, App>,
     account: String,
@@ -338,6 +347,7 @@ fn main() {
             report,
             preview_rules,
             rta_plan,
+            rta_track,
             mark,
             export_csv,
             directory,

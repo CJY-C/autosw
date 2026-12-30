@@ -664,3 +664,56 @@ aside {
     grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   }
 }
+.adopt-row {
+  padding: 12px 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.budget-row {
+  font-size: 12px;
+  background: #edf7f1;
+  color: #245948;
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 5px;
+}
+.use-row,
+.work-row {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.use-row:last-child,
+.work-row:last-child {
+  border-bottom: none;
+}
+.use-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+.use-actions {
+  display: grid;
+  gap: 3px;
+  justify-items: end;
+  text-align: right;
+  min-width: 72px;
+}
+.use-actions b {
+  color: var(--accent);
+}
+.rta-page .need-note {
+  color: #8f481b;
+}
+.work-row small,
+.work-row > div {
+  margin-bottom: 3px;
+}
+.rta-page .range-options input[type="number"] {
+  font-size: 12px;
+  width: 115px;
+  height: 30px;
+}
+.rta-resources {
+  margin-top: 8px;
+}

@@ -11,6 +11,9 @@ import {
   elements,
   styles,
 } from "./model";
+import { invoke } from "@tauri-apps/api/core";
+import { Following } from "./advice";
+import { Tracking } from "./model";
 import { Planner } from "./planner";
 import { Target, Options, suggested, optionsKey, defaults } from "./model";
 import { Current } from "./sheet";
@@ -63,12 +66,37 @@ function UnitTitle({
 export function RtaPage({
   account,
   report: r,
+  refresh,
 }: {
   account: string;
   report: Report;
+  refresh: () => Promise<boolean>;
 }) {
   const { members, mana, skipped_units, unknown_relics } = r.roster;
   const [tab, show] = useState("units");
+  const [saving, saveStatus] = useState(false),
+    [message, note] = useState("");
+  async function apply(value: Tracking | null) {
+    if (saving) return;
+    saveStatus(true);
+    note("");
+    try {
+      await invoke("rta_track", {
+        account,
+        revision: r.review.revision,
+        value,
+      });
+      if (await refresh()) {
+        show("following");
+        document.querySelector("main")?.scrollTo(0, 0);
+      }
+    } catch (e) {
+      note(String(e));
+    } finally {
+      saveStatus(false);
+    }
+  }
+  const actions = { saving, apply };
   const [planning, view] = useState(false);
   const [targets, edit] = useLocal<Record<string, Target>>(
     "autosw.rta.targets.v1." + account,
@@ -111,14 +139,24 @@ export function RtaPage({
           <PackageOpen />
           精炼库存
         </Button>
+        <Button
+          variant={tab === "following" ? "default" : "outline"}
+          onClick={() => show("following")}
+        >
+          当前需求{r.tracking ? " · " + r.tracking.advice.needs.length : ""}
+        </Button>
         <small className="ml-auto">
           整仓蓝水 <b>{mana?.toLocaleString() ?? "未知"}</b>
         </small>
       </div>
-      {tab === "crafts" ? (
+      {message && <p className="rta-warn">{message}</p>}
+      {tab === "following" ? (
+        <Following r={r} actions={actions} byId={byId} owners={owners} />
+      ) : tab === "crafts" ? (
         <Inventory r={r} />
       ) : tab === "team" && members.length ? (
         <TeamPage
+          actions={actions}
           account={account}
           r={r}
           aliases={aliases}
@@ -227,6 +265,7 @@ export function RtaPage({
                 </div>
                 {planning ? (
                   <Planner
+                    actions={actions}
                     key={u.id}
                     u={u}
                     t={targets[u.id] ?? suggested(u)}

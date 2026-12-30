@@ -473,7 +473,12 @@ function App() {
               }}
             />
           ) : page === 8 ? (
-            <RtaPage key={account} account={account} report={report} />
+            <RtaPage
+              key={account}
+              account={account}
+              report={report}
+              refresh={() => refresh()}
+            />
           ) : page === 6 ? (
             <section>
               <h2>仓库快照</h2>

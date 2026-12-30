@@ -1,6 +1,12 @@
 //! Offline SWEX import and RTA planning. Storage uses instance IDs throughout:
 //! two copies of the same monster must never share a slot or user preference.
+mod advice;
 mod craft;
+mod materials;
+mod tracking;
+pub(crate) use advice::Offer;
+pub use advice::{Advice, Need};
+pub use tracking::{Tracked, Tracking};
 mod gaps;
 mod names;
 mod panel;
@@ -32,7 +38,7 @@ pub struct Unit {
     pub relic: Option<[i32; 2]>,
 }
 
-#[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Roster {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -58,6 +64,7 @@ pub struct Member {
 #[derive(Serialize)]
 pub struct View {
     pub members: Vec<Member>,
+    pub upgrade_cost: [u64; 16],
     #[serde(flatten)]
     pub info: Roster,
 }
@@ -103,6 +110,7 @@ impl Roster {
             ))
         });
         View {
+            upgrade_cost: advice::MANA,
             members,
             info: self,
         }

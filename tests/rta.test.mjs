@@ -69,3 +69,63 @@ test("需求超过普通上限会区分远古和需要多件", () => {
   assert.match(shortfall(gap), /仅远古/);
   assert.match(shortfall({ ...gap, need: 38 }), /多件/);
 });
+
+import { powerCost } from "../src/rta/model.ts";
+import { csv, ownedGrinds } from "../src/types.ts";
+test("蓝水按当前强化度算到下一档，不重复收取前一档", () => {
+  const cost = [
+    0, 1000, 2500, 4500, 8000, 13000, 20000, 32000, 50000, 80000, 130000,
+    200000, 300000, 480000, 710000, 1000000,
+  ];
+  assert.deepEqual(
+    [0, 3, 6, 9, 12].map((v) => powerCost(cost, [v], v + 3)),
+    [4500, 15500, 60000, 220000, 700000],
+  );
+  assert.equal(powerCost(cost, [1, 3, 4], 6), 46500);
+  assert.equal(powerCost(cost, [3, 6], 6), null);
+  assert.equal(powerCost([], [12], 15), null);
+  assert.equal(powerCost(cost, [14], 15), 290000);
+});
+test("CSV 同时保留用途、原评分与单枚实有精炼石", () => {
+  const g = {
+    kind: "符文",
+    id: "符文-10",
+    group: "暴走",
+    quality: 5,
+    main: 3,
+    slot: 1,
+    level: 12,
+    value: 118,
+    score: 6,
+    action: "强化",
+    target: 15,
+    reasons: ["原建议出售"],
+    subs: [{ code: 8, base: 21, grind: 3 }],
+    grind: {
+      required: true,
+      caps: [6],
+      max_score: 6.9,
+      stock: {
+        scores: [6.3, 6.9],
+        verdict: "现有石需出高值",
+        lines: [{ stack: "333", amount: 2, after: [25, 27] }],
+      },
+    },
+    rta: { reason: "RTA · 风熊猫武士 · 1 号位" },
+  };
+  const c = { metrics: { 8: { name: "速度" } } };
+  assert.equal(ownedGrinds(g, c), "速度 → 25～27 (#333 ×2)");
+  const [head, row] = csv([g], c)
+    .split("\r\n")
+    .map((x) => x.slice(1, -1).split('","'));
+  assert.equal(head.length, row.length);
+  for (const [header, value] of Object.entries({
+    库存达标判断: "现有石需出高值",
+    现有石评分范围: "6.30～6.90",
+    "RTA 用途": g.rta.reason,
+    建议目标: "+15",
+    理由: "原建议出售",
+  })) {
+    assert.equal(row[head.indexOf(header)], value);
+  }
+});

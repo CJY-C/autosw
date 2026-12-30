@@ -50,6 +50,8 @@ pub struct Request {
     pub leader: i32,
     pub tower: i32,
     pub spacing: i32,
+    pub variant: usize,
+    pub budget: Option<u64>,
 }
 impl Default for Request {
     fn default() -> Self {
@@ -61,11 +63,15 @@ impl Default for Request {
             leader: 0,
             tower: 15,
             spacing: 0,
+            variant: 0,
+            budget: None,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Snapshot {
+    pub(super) listed: Vec<super::Offer>,
     pub(super) revision: u64,
     pub(super) profile: Profile,
     pub(super) blocked: HashSet<String>,
@@ -77,12 +83,7 @@ impl Store {
         if book.revision() != revision {
             return Err("仓库已更新，请重新计算配装".into());
         }
-        let blocked = marks.into_iter().chain(book.contested().cloned()).collect();
-        Ok(Snapshot {
-            revision,
-            profile,
-            blocked,
-        })
+        Ok(Snapshot::new(profile, &book, &marks))
     }
 }
 
@@ -111,6 +112,7 @@ pub struct Plan {
     pub revision: u64,
     pub previews: Vec<Preview>,
     pub team: super::team::Team,
+    pub advice: super::Advice,
 }
 
 pub(super) fn main_allowed(slot: i64, c: i64) -> bool {
@@ -265,6 +267,8 @@ impl Request {
             || !(0..=100).contains(&self.leader)
             || !(0..=15).contains(&self.tower)
             || !(0..=100).contains(&self.spacing)
+            || self.variant > 2
+            || self.budget.is_some_and(|n| n > 9_007_199_254_740_991)
         {
             return Err("最低强化度或出手顺序设置无效".into());
         }
@@ -288,6 +292,15 @@ impl Request {
 }
 
 impl Snapshot {
+    pub(crate) fn new(profile: Profile, book: &crate::review::Book, marks: &[String]) -> Self {
+        let blocked = marks.iter().chain(book.contested()).cloned().collect();
+        Self {
+            revision: book.revision(),
+            profile,
+            blocked,
+            listed: book.offers(),
+        }
+    }
     pub fn plan(&self, request: Request) -> Result<Plan> {
         let goals = request.goals(self)?;
         let pools = super::team::search_all(&goals);
@@ -297,7 +310,9 @@ impl Snapshot {
             .map(|(goal, p)| p.preview(goal))
             .collect();
         let team = super::team::assign(&goals, &pools);
+        let advice = super::advice::analyze(&goals, &team);
         Ok(Plan {
+            advice,
             revision: self.revision,
             previews,
             team,
