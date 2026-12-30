@@ -333,6 +333,7 @@ test("sets follow game order, ties can use quality, source or either ID directio
   assert.deepEqual(ids("E"), [10, 4, 11, 7, 2]);
   assert.deepEqual(ids("M"), [7, 2, 11, 10, 4]);
   assert.deepEqual(ids("I"), [7, 4, 10, 11, 2]);
+  assert.deepEqual(ids("T"), [7, 4, 10, 2, 11]);
   for (const scheme of Object.keys(schemes)) {
     const order = { ...initialOrder, scheme };
     assert.equal(validOrder(order, false, [8]), true);

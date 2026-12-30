@@ -76,6 +76,8 @@ pub(crate) struct Book {
     sessions: Vec<Session>,
     #[serde(default)]
     ledger: lifecycle::Ledger,
+    #[serde(default)]
+    consumption: crate::rta::Consumption,
 }
 
 #[derive(Serialize)]
@@ -238,6 +240,7 @@ impl Book {
         trail.push(a.clone());
     }
     pub(crate) fn apply(&self, p: &mut Profile) {
+        self.consumption.apply(&mut p.roster);
         if self.overlay.is_empty() {
             return;
         }
@@ -460,6 +463,7 @@ impl Book {
         self.last_live = 0;
         self.overlay.clear();
         self.arrivals.clear();
+        self.consumption = Default::default();
         Ok(())
     }
 }

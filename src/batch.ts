@@ -115,6 +115,16 @@ export const schemes: Record<string, SortPlan> = {
   Q: { layout: "mixed", steps: [primary, recent] },
   R: { layout: "mixed", steps: [primary, old] },
   S: { layout: "mixed", steps: [primary, source] },
+  // Manage → Power-up Lv. Observed with descending levels. The direction
+  // toggle applies only to the primary key, and IDs are compared numerically.
+  T: rows(
+    primary,
+    step("stars", true),
+    step("ancient", true),
+    quality,
+    set,
+    recent,
+  ),
 };
 export function planFor(order: Order): SortPlan {
   if (order.scheme === "custom" && order.custom) return order.custom;

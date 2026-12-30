@@ -151,6 +151,7 @@ export type Sale = {
   conflict: string | null;
 };
 export type Report = {
+  roster: import("./rta/model").Roster;
   review: {
     revision: number;
     live: number;

@@ -217,6 +217,13 @@ export function Warehouse({ account, r, open, busy, plan }: WarehouseProps) {
         <Sorter c={c} value={order} change={reorder} preview={preview} />
         <Button
           variant="ghost"
+          onClick={() => reorder({ ...initialOrder, scheme: "T" })}
+          title="按号位分行，强化度升序。同级依次按星级、远古、原品质、套装和 ID 排序。"
+        >
+          管理页 T ↑
+        </Button>
+        <Button
+          variant="ghost"
           onClick={() => reorder(initialOrder)}
           title="分号位、强化度升序，组合 A"
         >

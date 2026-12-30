@@ -35,6 +35,7 @@ pub struct Row {
 }
 #[derive(Serialize)]
 pub struct Report {
+    pub roster: crate::rta::View,
     pub review: Review,
     pub items: Vec<Row>,
     pub history: Vec<Change>,
@@ -302,6 +303,7 @@ impl Store {
         };
         cfg.validate()?;
         let marked: std::collections::HashSet<_> = marks.iter().collect();
+        let roster = p.roster.view(&p.items);
         let items: Vec<Row> = p
             .items
             .into_iter()
@@ -332,6 +334,7 @@ impl Store {
             });
         }
         Ok(Report {
+            roster,
             review: book.view(&cfg, &items, &marks),
             items,
             history,

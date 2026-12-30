@@ -411,6 +411,9 @@ impl Store {
                 let keys = { vec![rune_id(v.get("rune_id").unwrap_or(&v["rune"]["rune_id"]))?] };
                 for id in keys {
                     if let Some(g) = current.get(id.as_str()) {
+                        if action != "reappraise_rune" {
+                            changed |= b.consumption.observe(&p.roster, v, at);
+                        }
                         if action == "amplify_rune" && v["rune"].is_object() {
                             let raw = &v["rune"];
                             if raw

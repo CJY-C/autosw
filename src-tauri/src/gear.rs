@@ -38,6 +38,8 @@ pub struct Profile {
     pub account: String,
     pub name: String,
     pub items: Vec<Gear>,
+    #[serde(default)]
+    pub roster: crate::rta::Roster,
 }
 
 // Six-star main stats grow linearly through +14, with a separate final value.
@@ -64,7 +66,7 @@ pub(crate) fn next_target(level: i64) -> Option<i64> {
     (0..15).contains(&level).then(|| (level / 3 + 1) * 3)
 }
 
-fn int(v: &Value) -> Option<i64> {
+pub(crate) fn int(v: &Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_str()?.parse().ok())
 }
 fn number(v: &Value) -> Option<f64> {
@@ -77,7 +79,7 @@ fn flag(v: &Value) -> Option<bool> {
         _ => None,
     })
 }
-fn id(v: &Value) -> Option<i64> {
+pub(crate) fn id(v: &Value) -> Option<i64> {
     int(v).filter(|x| *x > 0)
 }
 // Old snapshots and custom rules stored translated names rather than set IDs.
@@ -93,7 +95,7 @@ pub(crate) fn read_group<'de, D: serde::Deserializer<'de>>(
         _ => s,
     })
 }
-fn set(x: i64) -> Option<&'static str> {
+pub(crate) fn set(x: i64) -> Option<&'static str> {
     Some(match x {
         1 => "祝福",
         2 => "守护",
@@ -372,6 +374,7 @@ pub fn parse(bytes: &[u8]) -> Result<Profile> {
     Ok(Profile {
         account,
         name,
+        roster: crate::rta::read(&data, &items),
         items,
     })
 }

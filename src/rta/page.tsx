@@ -1,0 +1,221 @@
+import { useState, useMemo } from "react";
+import { Star, PackageOpen, Swords, Search } from "lucide-react";
+import { Report } from "../types";
+import { Button } from "../button";
+import {
+  Aliases,
+  Member,
+  display,
+  findUnits,
+  isPriority,
+  elements,
+  styles,
+} from "./model";
+import { Current } from "./sheet";
+import { Inventory } from "./inventory";
+import "./rta.css";
+
+export function useLocal<T>(key: string, initial: T) {
+  const [state, set] = useState<T>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (
+        v != null &&
+        typeof v === typeof initial &&
+        Array.isArray(v) === Array.isArray(initial)
+      )
+        return v;
+    } catch {
+      /* A damaged draft must not prevent opening the account. */
+    }
+    return initial;
+  });
+  return [
+    state,
+    (value: T) => {
+      set(value);
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        /* Session only. */
+      }
+    },
+  ] as const;
+}
+
+function UnitTitle({
+  u,
+  aliases,
+  save,
+}: {
+  u: Member;
+  aliases: Aliases;
+  save: (a: Aliases) => void;
+}) {
+  return (
+    <div className="rta-line rta-title">
+      <span className={"affinity element-" + u.attribute}>
+        {elements[u.attribute] || "?"}
+      </span>
+      <div>
+        <h2>
+          {display(u, aliases)}{" "}
+          <span>
+            {u.stars || "?"}★ Lv.{u.level || "?"}{" "}
+            {styles[u.style] && styles[u.style] + "型"}
+          </span>
+        </h2>
+        <small>
+          {u.master > 0 ? "图鉴 " + u.master + " · " : ""}实例 {u.id}
+          {u.skills.length > 0 &&
+            " · 技能 " + u.skills.map((x) => x[1]).join("/")}
+        </small>
+      </div>
+      <input
+        className="ml-auto"
+        aria-label="本地别名"
+        placeholder="本地别名"
+        maxLength={18}
+        value={aliases[u.id] ?? ""}
+        onChange={(e) => save({ ...aliases, [u.id]: e.target.value })}
+      />
+    </div>
+  );
+}
+export function RtaPage({
+  account,
+  report: r,
+}: {
+  account: string;
+  report: Report;
+}) {
+  const { members, mana, skipped_units, unknown_relics } = r.roster;
+  const [tab, show] = useState("units");
+  const [scope, filter] = useState(members.some(isPriority) ? "常用" : "全部");
+  const [query, search] = useState("");
+  const [selected, select] = useLocal("autosw.unit." + account, "");
+  const [aliases, save] = useLocal<Aliases>("autosw.aliases." + account, {});
+  const byId = useMemo(() => new Map(r.items.map((g) => [g.id, g])), [r.items]);
+  const owners = useMemo(
+    () => new Map(members.map((u) => [u.id, display(u, aliases)])),
+    [members, aliases],
+  );
+  const units = findUnits(members, aliases, query, scope);
+  const u = units.find((u) => u.id === selected) ?? units[0];
+  return (
+    <div className="rta-page">
+      <div className="rta-tabs rta-line">
+        <Button
+          variant={tab === "units" ? "default" : "outline"}
+          onClick={() => show("units")}
+        >
+          <Swords />
+          魔灵与配装
+        </Button>
+        <Button
+          variant={tab === "crafts" ? "default" : "outline"}
+          onClick={() => show("crafts")}
+        >
+          <PackageOpen />
+          精炼库存
+        </Button>
+        <small className="ml-auto">
+          整仓蓝水 <b>{mana?.toLocaleString() ?? "未知"}</b>
+        </small>
+      </div>
+      {tab === "crafts" ? (
+        <Inventory r={r} />
+      ) : !members.length ? (
+        <section className="empty">
+          <h2>需要魔灵资料</h2>
+          <p className="my-2">
+            重新导入含 unit_list 和魔灵实例 ID 的 SWEX 整仓
+            JSON。旧版保存的装备快照没有这些资料。
+          </p>
+          <p>也可导入随包附带的 rta-demo.json 试用。</p>
+        </section>
+      ) : (
+        <>
+          {(skipped_units > 0 || unknown_relics > 0) && (
+            <p className="rta-warn">
+              已略过 {skipped_units} 条无有效唯一 ID 的魔灵记录、
+              {unknown_relics} 条未知遗物记录。
+            </p>
+          )}
+          <div className="rta-layout">
+            <section className="rta-roster">
+              <div className="rta-line">
+                <b>
+                  魔灵 {units.length} / {members.length}
+                </b>
+                <select
+                  className="ml-auto"
+                  aria-label="魔灵范围"
+                  value={scope}
+                  onChange={(e) => filter(e.target.value)}
+                >
+                  {["常用", "已装备", "六星", "全部"].map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+                </select>
+              </div>
+              <label className="rta-search">
+                <Search />
+                <input
+                  aria-label="搜索魔灵"
+                  value={query}
+                  placeholder="名称、属性或编号"
+                  onChange={(e) => search(e.target.value)}
+                />
+              </label>
+              <div className="unit-list">
+                {units.map((x) => (
+                  <button
+                    key={x.id}
+                    title={x.name + " · " + x.id}
+                    aria-pressed={x.id === u.id}
+                    onClick={() => select(x.id)}
+                  >
+                    <span className={"affinity element-" + x.attribute}>
+                      {elements[x.attribute] || "?"}
+                    </span>
+                    <div>
+                      <b>{display(x, aliases)}</b>
+                      <small>
+                        {x.arena.runes.filter(Boolean).length}/6 · #
+                        {x.id.slice(-6)}
+                      </small>
+                    </div>
+                    {x.favorite && (
+                      <Star className="ml-auto" fill="currentColor" />
+                    )}
+                  </button>
+                ))}
+                {!units.length && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      filter("全部");
+                      search("");
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                )}
+              </div>
+              <small className="footnote">常用含收藏及 RTA 已装备</small>
+            </section>
+            {u ? (
+              <section className="rta-work">
+                <UnitTitle u={u} aliases={aliases} save={save} />
+                <Current key={u.id} u={u} r={r} byId={byId} owners={owners} />
+              </section>
+            ) : (
+              <section className="empty">没有匹配的魔灵</section>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

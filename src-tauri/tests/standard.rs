@@ -42,6 +42,7 @@ fn profile(gear: Gear) -> Profile {
         account: "101".into(),
         name: "测试".into(),
         items: vec![gear],
+        roster: Default::default(),
     }
 }
 
