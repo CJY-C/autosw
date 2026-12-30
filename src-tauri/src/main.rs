@@ -96,6 +96,19 @@ async fn report(state: State<'_, App>, account: String, config: Option<Config>) 
     state.store()?.report(&account, config)
 }
 #[tauri::command]
+async fn rta_plan(
+    state: State<'_, App>,
+    account: String,
+    revision: u64,
+    request: autosw::rta::Request,
+) -> Result<autosw::rta::Plan> {
+    let data = state.store()?.rta_snapshot(&account, revision)?;
+    // Do not hold the SQLite lock during the CPU-bound search.
+    tauri::async_runtime::spawn_blocking(move || data.plan(request))
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
 async fn preview_rules(
     state: State<'_, App>,
     account: String,
@@ -324,6 +337,7 @@ fn main() {
             import_file,
             report,
             preview_rules,
+            rta_plan,
             mark,
             export_csv,
             directory,

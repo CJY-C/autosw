@@ -112,3 +112,86 @@ export function source(g: Row, owners: Map<string, string>, target: string) {
         : "仓库";
 }
 export const delta = (n: number) => (n > 0 ? "+" + n : n < 0 ? String(n) : "—");
+import type { Role } from "../types";
+export type Target = {
+  id: string;
+  role: Role;
+  sets: string[];
+  main: [number, number, number];
+  locks: (string | null)[];
+  min: Stats;
+  focus: number;
+};
+export type Options = { min_level: number; borrow: boolean; finish: boolean };
+export type Request = Options & { members: Target[] };
+export type Build = {
+  ids: string[];
+  panel: Panel;
+  changes: number;
+  borrowed: number;
+  upgrades: number;
+  score: number;
+  missing: Stats;
+};
+export type Preview = {
+  id: string;
+  counts: number[];
+  checked: number;
+  trimmed: boolean;
+  notes: string[];
+  choices: Build[];
+};
+export type Plan = { revision: number; previews: Preview[] };
+export const defaults: Options = {
+  min_level: 12,
+  borrow: false,
+  finish: false,
+};
+export const pieces = (name: string) =>
+  ["迅速", "激怒", "猛攻", "绝望", "吸血", "暴走"].includes(name) ? 4 : 2;
+export const capacity = (sets: string[]) =>
+  6 - sets.reduce((sum, name) => sum + pieces(name), 0);
+export const mainOptions = [
+  [8, 2, 4, 6, 1, 3, 5],
+  [9, 10, 2, 4, 6, 1, 3, 5],
+  [2, 4, 6, 11, 12, 1, 3, 5],
+];
+export const caps = [2000000, 100000, 100000, 2000, 100, 1000, 100, 100];
+export function suggested(u: Member): Target {
+  const sets = u.arena.panel?.sets ?? [];
+  const role = sets.includes("迅速")
+    ? "lead"
+    : sets.includes("绝望")
+      ? "control"
+      : u.style === 1
+        ? "attack"
+        : u.style === 2
+          ? "defense"
+          : u.style === 3
+            ? "bruiser"
+            : "support";
+  return {
+    id: u.id,
+    role,
+    sets: [],
+    main: [0, 0, 0],
+    min: [0, 0, 0, 0, 0, 0, 0, 0],
+    locks: Array(6).fill(null),
+    focus: 3,
+  };
+}
+export const optionsKey = (account: string) =>
+  "autosw.rta.options.v1." + account;
+export function pin(target: Target, slot: number, id: string | null): Target {
+  return {
+    ...target,
+    locks: target.locks.map((v, i) =>
+      i === slot ? (v === id ? null : id) : v,
+    ),
+  };
+}
+export function projected(g: Row, finish: boolean): Row {
+  if (!finish || g.level < 12 || g.level === 15) return g;
+  const max = [0, 2448, 63, 160, 63, 160, 63, 0, 42, 58, 80, 64, 64];
+  return { ...g, value: max[g.main], level: 15 };
+}

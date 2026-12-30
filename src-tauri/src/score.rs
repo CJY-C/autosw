@@ -6,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-mod grind;
+pub(crate) mod grind;
 mod high;
 mod roles;
 pub use grind::Grind;

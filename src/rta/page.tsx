@@ -11,6 +11,8 @@ import {
   elements,
   styles,
 } from "./model";
+import { Planner } from "./planner";
+import { Target, Options, suggested, optionsKey, defaults } from "./model";
 import { Current } from "./sheet";
 import { Inventory } from "./inventory";
 import "./rta.css";
@@ -91,6 +93,13 @@ export function RtaPage({
 }) {
   const { members, mana, skipped_units, unknown_relics } = r.roster;
   const [tab, show] = useState("units");
+  const [planning, view] = useState(false);
+  const [targets, edit] = useLocal<Record<string, Target>>(
+    "autosw.rta.targets.v1." + account,
+    {},
+  );
+  const [options, change] = useLocal<Options>(optionsKey(account), defaults);
+  const saveTarget = (t: Target) => edit({ ...targets, [t.id]: t });
   const [scope, filter] = useState(members.some(isPriority) ? "常用" : "全部");
   const [query, search] = useState("");
   const [selected, select] = useLocal("autosw.unit." + account, "");
@@ -208,7 +217,35 @@ export function RtaPage({
             {u ? (
               <section className="rta-work">
                 <UnitTitle u={u} aliases={aliases} save={save} />
-                <Current key={u.id} u={u} r={r} byId={byId} owners={owners} />
+                <div className="rta-line my-3">
+                  <div className="rta-switch">
+                    <button
+                      aria-pressed={!planning}
+                      onClick={() => view(false)}
+                    >
+                      当前面板
+                    </button>
+                    <button aria-pressed={planning} onClick={() => view(true)}>
+                      试配符文
+                    </button>
+                  </div>
+                </div>
+                {planning ? (
+                  <Planner
+                    key={u.id}
+                    u={u}
+                    t={targets[u.id] ?? suggested(u)}
+                    account={account}
+                    r={r}
+                    byId={byId}
+                    owners={owners}
+                    save={saveTarget}
+                    o={options}
+                    change={change}
+                  />
+                ) : (
+                  <Current key={u.id} u={u} r={r} byId={byId} owners={owners} />
+                )}
               </section>
             ) : (
               <section className="empty">没有匹配的魔灵</section>

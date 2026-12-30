@@ -1,3 +1,4 @@
+import { version as appVersion } from "../package.json";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -373,7 +374,7 @@ function App() {
           <FolderSync />
           {state?.[2] ? "目录监听中" : state?.[1] ? "目录不可用" : "未开启监控"}
         </button>
-        <footer>本地存储　·　v0.7.0</footer>
+        <footer>本地存储　·　v{appVersion}</footer>
       </aside>
       <main>
         <div className="containerMain">

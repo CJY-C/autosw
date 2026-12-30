@@ -197,6 +197,9 @@ impl Session {
     }
 }
 impl Book {
+    pub(crate) fn contested(&self) -> impl Iterator<Item = &String> {
+        self.ledger.holds.keys()
+    }
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }

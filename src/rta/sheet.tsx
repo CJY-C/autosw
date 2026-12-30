@@ -5,10 +5,12 @@ import { useState } from "react";
 export function Sheet({
   rows,
   baseline,
+  compare = -1,
   need,
 }: {
   rows: [string, Panel | null][];
   baseline?: Panel | null;
+  compare?: number;
   need?: number[];
 }) {
   return (
@@ -25,8 +27,8 @@ export function Sheet({
           </tr>
         </thead>
         <tbody>
-          {rows.map(([name, panel]) => (
-            <tr key={name}>
+          {rows.map(([name, panel], index) => (
+            <tr key={name} className={index === compare ? "chosen-row" : ""}>
               <th>{name}</th>
               {statNames.map((key, i) => {
                 const v = panel?.stats[i];
@@ -47,11 +49,11 @@ export function Sheet({
               })}
             </tr>
           ))}
-          {baseline && rows.at(-1)?.[1] && (
+          {baseline && rows.at(compare)?.[1] && (
             <tr className="delta-row">
               <th>变化</th>
               {baseline.stats.map((v, i) => {
-                const d = rows.at(-1)![1]!.stats[i] - v;
+                const d = rows.at(compare)![1]!.stats[i] - v;
                 return (
                   <td
                     key={i}

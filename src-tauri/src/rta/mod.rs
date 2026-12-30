@@ -3,10 +3,13 @@
 mod craft;
 mod names;
 mod panel;
+mod plan;
+mod search;
 use crate::gear::{id, int, Gear};
 pub(crate) use craft::Consumption;
 pub use craft::Craft;
 pub use panel::{Equipped, Panel, Stats};
+pub use plan::{Build, Plan, Request, Snapshot, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

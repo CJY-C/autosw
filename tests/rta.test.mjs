@@ -31,3 +31,21 @@ test("普通和竞技场来源分开，面板增减含方向", () => {
   assert.equal(source({ arena_owner: "1" }, owners, "1"), "原位");
   assert.deepEqual([-3, 0, 4].map(delta), ["-3", "—", "+4"]);
 });
+import { capacity, projected, pin, suggested } from "../src/rta/model.ts";
+test("套装容量和固定号位按具体符文保存", () => {
+  assert.equal(capacity(["迅速", "意志"]), 0);
+  assert.equal(capacity(["意志", "意志"]), 2);
+  const u = suggested({ ...units[0], arena: { panel: { sets: ["迅速"] } } });
+  assert.equal(u.role, "lead");
+  const locked = pin(u, 1, "符文-7");
+  assert.equal(locked.locks[1], "符文-7");
+  assert.equal(u.locks[1], null);
+  assert.equal(pin(locked, 1, "符文-7").locks[1], null);
+});
+test("预升满仅计算 +12 至 +14 主属性，不改原件", () => {
+  const g = { level: 12, main: 8, value: 31 };
+  assert.equal(projected(g, true).value, 42);
+  assert.equal(projected(g, false), g);
+  assert.equal(g.level, 12);
+  assert.equal(projected({ ...g, level: 9 }, true).level, 9);
+});

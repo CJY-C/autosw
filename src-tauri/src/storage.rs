@@ -233,7 +233,7 @@ impl Store {
         tx.commit().map_err(err)?;
         Ok((p.account, true))
     }
-    fn inventory(&self, account: &str) -> Result<(Profile, Book, Vec<String>)> {
+    pub(crate) fn inventory(&self, account: &str) -> Result<(Profile, Book, Vec<String>)> {
         let mut p: Profile =
             serde_json::from_str(&self.latest(account)?.ok_or("账号不存在")?).map_err(err)?;
         let book = self.book(account)?;
