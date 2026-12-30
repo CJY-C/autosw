@@ -1,6 +1,6 @@
 //! Optional, per-account rune selection after protection, explicit rules,
 //! stop-loss checks and the weighted score floor. Never count grinds as rolls.
-use super::{Config, Gear, Result, Rolls};
+use super::{Config, Gear, Result, Role, Rolls, ROLES};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -13,6 +13,10 @@ pub struct HighStandard {
     pub quality_pct: u8,
     pub efficiency_pct: u8,
     pub effective: Vec<i64>,
+    pub use_split: bool,
+    pub split_pct: u8,
+    pub roles: Vec<Role>,
+    pub combo_accuracy: bool,
     pub use_grind: bool,
     pub grind_speed: u8,
     pub grind_pct: u8,
@@ -21,6 +25,10 @@ impl Default for HighStandard {
     fn default() -> Self {
         Self {
             enabled: true,
+            use_split: true,
+            split_pct: 90,
+            roles: ROLES.to_vec(),
+            combo_accuracy: true,
             use_grind: true,
             grind_speed: 27,
             grind_pct: 130,
@@ -42,6 +50,17 @@ impl HighStandard {
             .any(|(i, &v)| v == 0 || v as usize > 7 + 6 * i || (i > 0 && v < self.speed[i - 1]))
         {
             return Err("请按档位递增或持平设置速度，初速最高 7，每次最多增加 6".into());
+        }
+        if !(1..=100).contains(&self.split_pct)
+            || (self.use_split && self.roles.is_empty())
+            || self.roles.len() > ROLES.len()
+            || self
+                .roles
+                .iter()
+                .enumerate()
+                .any(|(i, r)| self.roles[..i].contains(r))
+        {
+            return Err("分跳强度需在 1 到 100，至少选择一个不重复的角色".into());
         }
         if !(2..=4).contains(&self.chain)
             || !(1..=100).contains(&self.quality_pct)
@@ -126,7 +145,8 @@ impl HighStandard {
             }
             // The initial value contributes to line strength, never to
             // consecutive hits. Test both conditions on the SAME line.
-            let full = |n: u8| f64::from(line.cap) * f64::from(n + 1);
+            let start = crate::rolls::initial_cap(s.code, g.ancient).unwrap_or(line.cap);
+            let full = |n: u8| f64::from(start) + f64::from(line.cap) * f64::from(n);
             let ratio = 100. * s.base / full(hits.max(line.hits[0]));
             if ratio + 1e-9 < f64::from(self.quality_pct) {
                 closest = f64::max(closest, ratio);

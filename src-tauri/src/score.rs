@@ -8,8 +8,10 @@ use std::collections::BTreeMap;
 
 mod grind;
 mod high;
+mod roles;
 pub use grind::Grind;
 pub use high::HighStandard;
+pub use roles::{Fit, Role, Split, ROLES};
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Metric {
@@ -136,6 +138,8 @@ impl Default for Config {
 #[derive(Serialize)]
 pub struct Decision {
     pub grind: Option<Grind>,
+    pub fits: Vec<Fit>,
+    pub split: Option<Split>,
     pub assessment: Option<String>,
     pub rolls: Option<Rolls>,
     pub effective_pct: Option<f64>,
@@ -376,6 +380,12 @@ impl Config {
         if !art && rolls.is_none() && reasons.is_empty() {
             reasons.push("副属性与可用强化档位不符，无法还原跳数".into())
         }
+        let fits = rolls
+            .as_ref()
+            .filter(|_| score.is_some())
+            .map(|r| roles::fits(self, g, r))
+            .unwrap_or_default();
+        let split = rolls.as_ref().and_then(|r| roles::split(self, g, r, &fits));
         let pass = if target.is_some() { "强化" } else { "保留" };
         // Converted lines may no longer reveal their old hits, but today's
         // grind headroom is still known. Keep the action protected.
@@ -416,14 +426,31 @@ impl Config {
             (self.high_standard.enabled, &rolls, effective_pct)
         {
             if let Some(failed) = self.high_standard.check(self, g, r, pct, &mut reasons) {
-                if let Some(why) = grind.as_mut().and_then(|p| p.check(self, g)) {
+                let combo = split.as_ref().filter(|_| self.high_standard.use_split);
+                if let Some(p) = combo.filter(|p| p.passes) {
+                    reasons.clear();
+                    reasons.push(p.reason(self));
+                    pass
+                } else if let Some(why) = grind.as_mut().and_then(|p| p.check(self, g)) {
                     reasons.clear();
                     reasons.push(why);
                     if grind.as_ref().is_some_and(|p| p.required) {
                         reasons.push("需进一步精炼才达标，未核对精炼石库存".into());
                     }
                     pass
+                } else if let Some(p) = combo.filter(|p| {
+                    !p.certain && p.strength + 1e-9 >= f64::from(self.high_standard.split_pct)
+                }) {
+                    reasons.push(format!("{}，需核对逐档记录", p.reason(self)));
+                    "复核"
                 } else {
+                    if let Some(p) = combo {
+                        reasons.push(format!(
+                            "{}，要求 {}%",
+                            p.reason(self),
+                            self.high_standard.split_pct
+                        ))
+                    }
                     failed
                 }
             } else {
@@ -441,6 +468,8 @@ impl Config {
             reasons.push("副属性已定型，升至 +15 只提升主属性".into());
         }
         let mut decision = Decision {
+            fits,
+            split,
             grind,
             assessment: None,
             rolls,

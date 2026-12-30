@@ -376,3 +376,115 @@ fn converted_lines_still_have_grind_values_without_fabricating_hits() {
     assert_eq!(d.action, "保护");
     assert_eq!(d.grind.unwrap().caps, [5, 10, 0, 0]);
 }
+
+fn tank(l: i64, h: i64, d: i64) -> Gear {
+    let mut g = rune(l, &[(2, h), (6, d), (11, 8), (12, 8)]);
+    g.slot = 2;
+    g.main = 8;
+    g.value = if l == 15 { 42. } else { (7 + 2 * l) as f64 };
+    g
+}
+#[test]
+fn split_strength_is_independent_of_hit_order_and_does_not_count_grinds() {
+    let cfg = Config::default();
+    for increments in [[8, 8, 8, 8], [8, 6, 7, 7], [5, 5, 5, 5]] {
+        for route in [[0, 1, 0, 1], [0, 0, 1, 1], [1, 0, 0, 1], [1, 1, 0, 0]] {
+            let db = Store::open(Path::new(":memory:")).unwrap();
+            db.save(profile(tank(0, 8, 8))).unwrap();
+            let mut subs = [8, 8];
+            let mut seen = [0, 0];
+            for (i, dest) in route.iter().enumerate() {
+                subs[*dest] += increments[i];
+                seen[*dest] += 1;
+                let level = 3 * (i as i64 + 1);
+                db.save(profile(tank(level, subs[0], subs[1]))).unwrap();
+                let r = db.report("101", None).unwrap();
+                let d = &r.items[0].decision;
+                if seen[0] > 0 && seen[1] > 0 {
+                    let split = d.split.as_ref().unwrap();
+                    assert!(split.certain);
+                    assert_eq!(split.passes, increments[0] == 8);
+                    assert_eq!(
+                        d.action,
+                        if increments[0] == 8 {
+                            "强化"
+                        } else {
+                            "出售"
+                        }
+                    );
+                    if level == 12 {
+                        assert_eq!(split.pattern, "2+2");
+                    }
+                }
+            }
+            let mut finish = tank(15, subs[0], subs[1]);
+            finish.subs[0].grind = 10.;
+            let d = cfg.evaluate(&finish);
+            assert_eq!(
+                d.action,
+                if increments[0] == 8 {
+                    "保留"
+                } else {
+                    "出售"
+                }
+            );
+            assert_eq!(d.fits.len(), 6);
+            assert!(
+                (d.split.unwrap().strength - 100. * (subs[0] + subs[1]) as f64 / 48.).abs() < 0.001
+            );
+        }
+    }
+}
+#[test]
+fn tank_example_does_not_die_at_plus_six_or_lose_its_role_at_fifteen() {
+    let mut c = Config::default();
+    for (level, hp, def) in [
+        (0, 8, 8),
+        (3, 16, 8),
+        (6, 16, 16),
+        (9, 24, 16),
+        (12, 24, 24),
+        (15, 24, 24),
+    ] {
+        let d = c.evaluate(&tank(level, hp, def));
+        assert_eq!(d.action, if level == 15 { "保留" } else { "强化" });
+        let split = d.split.unwrap();
+        assert!(split.passes);
+        assert_eq!(split.strength, 100.);
+        assert_eq!(split.role, autosw::score::Role::Support);
+    }
+    c.high_standard.use_split = false;
+    assert_eq!(c.evaluate(&tank(6, 16, 16)).action, "出售");
+    c.high_standard.use_split = true;
+    c.high_standard.split_pct = 95;
+    assert_eq!(c.evaluate(&tank(15, 23, 21)).action, "出售");
+    c.high_standard.split_pct = 90;
+    let mut ancient = tank(12, 23, 21);
+    ancient.ancient = true;
+    let d = c.evaluate(&ancient);
+    assert!(!d.split.unwrap().passes);
+    assert_eq!(d.action, "出售");
+    c.metrics.get_mut(&6).unwrap().weight = 0.;
+    assert_eq!(c.evaluate(&tank(15, 24, 24)).action, "出售");
+}
+#[test]
+fn different_combinations_include_critical_damage_control_and_three_lines() {
+    let mut cfg = Config::default();
+    let a = cfg.evaluate(&rune(12, &[(9, 18), (10, 21), (11, 5), (1, 240)]));
+    assert_eq!(a.split.unwrap().pattern, "2+2");
+    assert_eq!(a.action, "强化");
+    let mut control = rune(12, &[(8, 18), (12, 24), (6, 5), (11, 5)]);
+    control.main = 2;
+    assert!(cfg.evaluate(&control).split.unwrap().passes);
+    cfg.high_standard.combo_accuracy = false;
+    assert!(cfg.evaluate(&control).split.is_none());
+    let three = rune(12, &[(9, 18), (10, 14), (8, 12), (1, 240)]);
+    assert_eq!(cfg.evaluate(&three).split.unwrap().pattern, "2+1+1");
+    cfg.cutoffs.push(Cutoff {
+        stat: 8,
+        raw: true,
+        minima: [0., 0., 0., 22.],
+        ..Default::default()
+    });
+    assert_eq!(cfg.evaluate(&three).action, "出售");
+}

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./button";
-import { Config, label } from "./types";
+import { Config, label, roleNames, roles } from "./types";
 
 type Totals = Record<
   "upgrade" | "finish" | "keep" | "sell" | "check" | "excluded",
@@ -154,7 +154,7 @@ export function RuneStandard({
       {h.enabled ? (
         <>
           <p>
-            通过基础评分和止损检查后，下列条件满足其一即可。前三项按精炼前数值计算，+12
+            通过基础评分和止损检查后，下列条件满足其一即可。除满精炼外均按精炼前数值计算，+12
             至 +15 使用同一门槛。
           </p>
           <div className="standard-row">
@@ -233,6 +233,71 @@ export function RuneStandard({
             </div>
           </div>
           <div className="standard-row">
+            <b>组合强化</b>
+            <div>
+              <div className="toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={h.use_split}
+                    onChange={(e) => {
+                      h.use_split = e.target.checked;
+                      update();
+                    }}
+                  />{" "}
+                  接受同一角色需要的分跳
+                </label>
+                {h.use_split && (
+                  <>
+                    <label>
+                      强度 ≥{" "}
+                      {input(
+                        "组合强度百分比",
+                        h.split_pct,
+                        (n) => (h.split_pct = n),
+                      )}{" "}
+                      %
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={h.combo_accuracy}
+                        onChange={(e) => {
+                          h.combo_accuracy = e.target.checked;
+                          update();
+                        }}
+                      />{" "}
+                      组合额外计入命中
+                    </label>
+                  </>
+                )}
+              </div>
+              {h.use_split && (
+                <div className="toolbar mt-2">
+                  {roles.map((role) => (
+                    <label key={role}>
+                      <input
+                        type="checkbox"
+                        checked={h.roles.includes(role)}
+                        onChange={(e) => {
+                          h.roles = e.target.checked
+                            ? [...h.roles, role]
+                            : h.roles.filter((k) => k !== role);
+                          update();
+                        }}
+                      />{" "}
+                      {roleNames[role]}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <small>
+                只看实际命中的词条和原始数值。体防各两跳，23%＋21% 对应普通满值
+                48% 的 91.7%。精炼和固有不计入。+0、+3 先看两条的试升价值。
+              </small>
+            </div>
+          </div>
+          <div className="standard-row">
             <b>满精炼</b>
             <div>
               <div className="toolbar">
@@ -300,7 +365,9 @@ export function RuneStandard({
                     </label>
                   ))}
               </div>
-              <small>未勾选或权重为 0 的属性不参与高标准和精炼效率判断。</small>
+              <small>
+                权重为 0 的属性不参与高标准。分跳可单独选择额外计入命中。
+              </small>
             </div>
           </div>
         </>

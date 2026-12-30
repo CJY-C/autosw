@@ -18,7 +18,26 @@ export type Rolls = {
   gains: (number | null)[];
 };
 export const interval = ([a, b]: Bounds) => (a === b ? String(a) : a + "–" + b);
+export const roleNames = {
+  lead: "抢速",
+  control: "控制",
+  support: "耐久辅助",
+  attack: "攻击输出",
+  defense: "防御输出",
+  bruiser: "体力输出",
+} as const;
+export type Role = keyof typeof roleNames;
+export const roles = Object.keys(roleNames) as Role[];
 export type Row = {
+  fits: { role: Role; points: number }[];
+  split: {
+    role: Role;
+    stats: number[];
+    pattern: string;
+    strength: number;
+    certain: boolean;
+    passes: boolean;
+  } | null;
   rolls: Rolls | null;
   assessment: string | null;
   grind: {
@@ -99,6 +118,10 @@ export type Config = {
   high_standard: {
     enabled: boolean;
     use_grind: boolean;
+    use_split: boolean;
+    split_pct: number;
+    combo_accuracy: boolean;
+    roles: Role[];
     grind_speed: number;
     grind_pct: number;
     speed: number[];
@@ -214,6 +237,9 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
       "潜力",
       "多属性效率（%）",
       "已强化副属性次数",
+      "分跳组合",
+      "组合强度（%）",
+      "角色适配",
       "满跳次数",
       "最长连跳",
       "副属性强化明细（不含精炼）",
@@ -240,6 +266,13 @@ export function csv(rows: Row[], c: Config, positions?: Map<string, number>) {
       fmt(g.potential),
       fmt(g.effective_pct),
       g.rolls?.hits ?? "",
+      g.split
+        ? g.split.pattern +
+          " " +
+          g.split.stats.map((k) => label(c, k)).join("、")
+        : "",
+      g.split ? (g.split.certain ? "" : "最高 ") + fmt(g.split.strength) : "",
+      g.fits?.map((f) => roleNames[f.role] + f.points).join("、") ?? "",
       g.rolls ? interval(g.rolls.maxed) : "",
       g.rolls ? interval(g.rolls.chain) : "",
       g.rolls?.lines

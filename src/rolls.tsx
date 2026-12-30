@@ -1,10 +1,18 @@
-import { Config, Row, interval, label, fullStats } from "./types";
+import { Config, Row, interval, label, fullStats, roleNames } from "./types";
 
 export function rollSummary(g: Row, c: Config) {
   const a = g.rolls;
   if (!a) return "";
   if (!a.hits)
     return a.remaining ? "可强化已有词条 " + a.remaining + " 次" : "仅开新词条";
+  if (g.split?.certain && a.hits >= 2)
+    return (
+      g.split.pattern +
+      " · " +
+      g.split.strength.toFixed(0) +
+      "% " +
+      roleNames[g.split.role]
+    );
   const best = a.lines.find(
     (x) => x.chain[0] >= 2 && x.chain[0] === a.chain[0],
   );
@@ -65,15 +73,37 @@ export function RollPanel({ g, c }: { g: Row; c: Config }) {
             : `到 +12 还可跳 ${a.remaining} 次 · 新开 ${a.reveals} 条`}
         </small>
       </div>
+      {g.split && (
+        <div className="split-metric">
+          <b>
+            {roleNames[g.split.role]} · {g.split.pattern}
+          </b>
+          　{g.split.stats.map((k) => label(c, k)).join("、")}　
+          {g.split.certain ? "" : "可能最高 "}
+          {g.split.strength.toFixed(1)}%
+          {c.high_standard.use_split && g.split.passes ? " · 达到组合线" : ""}
+        </div>
+      )}
+      {!!g.fits?.length && (
+        <div className="fit-points" aria-label="角色适配分">
+          {g.fits.map((f) => (
+            <span key={f.role}>
+              {roleNames[f.role]} <b>{f.points}</b>
+            </span>
+          ))}
+        </div>
+      )}
       {a.hits > 1 && (
         <small className="hit-note">
           {single
             ? "全部 " + a.hits + " 跳都命中" + label(c, single.code)
-            : a.chain[1] < a.hits
-              ? "已分散到不同属性"
-              : a.chain[0] === a.hits
-                ? "全部命中同一属性，词条未定"
-                : "无法确定是否全中同一属性"}
+            : g.split?.certain
+              ? g.split.pattern + " · " + a.hits + " 跳"
+              : a.chain[1] < a.hits
+                ? "已分散到不同属性"
+                : a.chain[0] === a.hits
+                  ? "全部命中同一属性，词条未定"
+                  : "无法确定是否全中同一属性"}
         </small>
       )}
       {!!a.order.length && (

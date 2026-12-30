@@ -607,7 +607,10 @@ fn shipped_batch_uses_two_sorts_and_retains_all_positions() {
         let a = &e.after.as_ref().unwrap().decision;
         assert_eq!(
             a.action,
-            if matches!(e.id.as_str(), "符文-101" | "符文-102" | "符文-105") {
+            if matches!(
+                e.id.as_str(),
+                "符文-101" | "符文-102" | "符文-105" | "符文-107"
+            ) {
                 "强化"
             } else {
                 "出售"
@@ -619,8 +622,12 @@ fn shipped_batch_uses_two_sorts_and_retains_all_positions() {
     }
     let preview = db.preview_rules(&account, r.config.clone()).unwrap();
     assert_eq!((preview.basic.finish, preview.basic.sell), (6, 4));
-    assert_eq!((preview.high.finish, preview.high.sell), (3, 7));
-    let picks: Vec<_> = [(101, 1), (105, 4), (102, 7)]
+    assert_eq!((preview.high.finish, preview.high.sell), (4, 6));
+    let mut legacy = r.config.clone();
+    legacy.high_standard.use_split = false;
+    let old = db.preview_rules(&account, legacy).unwrap();
+    assert_eq!((old.high.finish, old.high.sell), (3, 7));
+    let picks: Vec<_> = [(101, 1), (105, 4), (102, 7), (107, 10)]
         .into_iter()
         .map(|(id, position)| Pick {
             id: format!("符文-{id}"),

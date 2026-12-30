@@ -31,6 +31,9 @@ pub struct Rolls {
     pub order: Vec<Option<i64>>,
     // Actual observed increment, only when two adjacent checkpoints exist.
     pub gains: Vec<Option<i32>>,
+    // Joint allocations avoid impossible combinations of independent maxima.
+    #[serde(skip)]
+    pub(crate) allocations: Vec<[u8; 4]>,
 }
 
 fn limits(code: i64) -> Option<((i32, i32), (i32, i32))> {
@@ -43,6 +46,11 @@ fn limits(code: i64) -> Option<((i32, i32), (i32, i32))> {
         11 | 12 => ((4, 8), (6, 10)),
         _ => return None,
     })
+}
+
+pub(crate) fn initial_cap(code: i64, ancient: bool) -> Option<i32> {
+    let (normal, old) = limits(code)?;
+    Some(if ancient { old.1 } else { normal.1 })
 }
 
 pub(crate) fn roll_cap(code: i64) -> Option<i32> {
@@ -106,6 +114,7 @@ pub fn analyze(g: &Gear, previous: &[Gear]) -> Option<Rolls> {
         lines: vec![],
         order: vec![None; hits],
         gains: vec![None; hits],
+        allocations: vec![],
     };
     for stat in &g.subs {
         let cap = roll_cap(stat.code)?;
@@ -232,6 +241,9 @@ pub fn analyze(g: &Gear, previous: &[Gear]) -> Option<Rolls> {
             } else if *item != dest {
                 *item = None
             }
+        }
+        if !result.allocations.contains(&counts) {
+            result.allocations.push(counts);
         }
         first = false;
         include(&mut result.maxed, total);
