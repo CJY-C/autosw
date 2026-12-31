@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  displayDamage,
   forecast,
   scenario,
   multiplier,
@@ -358,4 +359,28 @@ test("大仓神器分段比较可中断，最终结果覆盖每一对且只保�
     row.value.best[0].arts.map((g) => g.id),
     ["神器-79", "神器-80"],
   );
+});
+
+test("展示数值按合计分配取整差额，逐击、本体与四维追伤可以相互复核", () => {
+  const arts = [
+    art(1, 1, { 218: 0.5, 219: 7, 220: 7, 221: 70 }),
+    art(2, 2, { 218: 0.5, 219: 7, 401: 10, 411: 10 }),
+  ];
+  const p = { ...panel, stats: [13350, 814, 637, 100, 15, 50, 40, 0] };
+  for (const hits of [1, 2, 3, 5, 7, 20]) {
+    const x = run({ hits }, { arts, panel: p }),
+      d = displayDamage(x);
+    assert.equal(d.total, Math.round(x.total));
+    assert.equal(d.total, d.body + d.extra);
+    assert.equal(
+      d.extra,
+      d.sources.reduce((v, n) => v + n, 0),
+    );
+    for (const key of ["total", "body", "extra"])
+      assert.equal(
+        d[key],
+        d.hits.reduce((v, h) => v + h[key], 0),
+      );
+    for (const h of d.hits) assert.equal(h.total, h.body + h.extra);
+  }
 });

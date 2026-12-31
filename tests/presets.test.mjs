@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   defaultLibrary,
+  matchingPreset,
   current,
   signature,
   editPreset,
@@ -237,4 +238,17 @@ test("自选按成套、最低线、理想值、多件缺口、普通提升排�
     picks.map((p) => rankStage(p.entries[0].wish)),
     [8, 7, 6, 5, 4, 3, 2, 0],
   );
+});
+
+test("从已采用目标回到理想面板，按实际条件找原方案，无匹配时保留当前草稿", () => {
+  const lib = defaultLibrary(unit);
+  const chosen = { ...lib, active: "暴走" };
+  assert.equal(matchingPreset(unit, chosen, base).key, "绝望");
+  const changed = setStat(secondary, "ideal", 0, 30000);
+  assert.equal(matchingPreset(unit, chosen, changed), undefined);
+  const copy = duplicate(chosen, changed);
+  assert.equal(matchingPreset(unit, copy, changed), current(copy));
+  assert.equal(current(chosen).target.ideal, undefined);
+  const dup = duplicate(lib);
+  assert.equal(matchingPreset(unit, dup, base).key, dup.active);
 });

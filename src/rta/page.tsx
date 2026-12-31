@@ -6,6 +6,7 @@ import {
   Libraries,
   Library,
   defaultLibrary,
+  duplicate,
   editPreset,
   current,
   effectiveTarget,
@@ -172,12 +173,13 @@ export function RtaPage({
   );
   const units = findUnits(members, aliases, query, scope, r.roster.catalog);
   const u = units.find((u) => u.id === selected) ?? units[0];
-  const openIdeal = (unit: Member, key?: string) => {
+  const openIdeal = (unit: Member, key?: string, copy?: Target) => {
     filter("全部");
     search("");
     select(unit.id);
     const { lib, write } = library(unit);
-    if (key && lib.items.some((x) => x.key === key))
+    if (copy) write(duplicate(lib, copy));
+    else if (key && lib.items.some((x) => x.key === key))
       write({ ...lib, active: key });
     show("units");
     go(10);
@@ -389,7 +391,7 @@ export function RtaPage({
                   </div>
                 )}
                 {(planning || ideal) && (
-                  <Presets key={u.id} u={u} control={library(u)} />
+                  <Presets key={"presets-" + u.id} u={u} control={library(u)} />
                 )}
                 {ideal ? (
                   <Ideal
@@ -427,14 +429,14 @@ export function RtaPage({
                 ) : (
                   <>
                     <SkillLab
-                      key={u.id}
+                      key={"skills-" + u.id}
                       u={u}
                       account={account}
                       r={r}
                       byId={byId}
                     />
                     <Current
-                      key={u.id}
+                      key={"equipment-" + u.id}
                       u={u}
                       r={r}
                       byId={byId}

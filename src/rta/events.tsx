@@ -15,6 +15,7 @@ import {
   initialTiming,
   timingFor,
   alternativesFor,
+  matchingPreset,
   current,
   labelTarget,
   statsText,
@@ -26,7 +27,13 @@ import { effect, Match, rankPicks } from "./wishlist";
 import { useLocal } from "./useLocal";
 import { TowerNote } from "./pace";
 import { towerValue } from "./model";
-import { forecast, GearPair, Entry, unavailable } from "./damage";
+import {
+  displayDamage,
+  forecast,
+  GearPair,
+  Entry,
+  unavailable,
+} from "./damage";
 import { rounded } from "./curve";
 import { useBattle } from "./useBattle";
 
@@ -127,12 +134,13 @@ function PickDamage({
         {skill.slot} 技暂未试算 · {unavailable(skill, c) || "暂不支持该倍率"}
       </small>
     );
+  const display = displayDamage(after);
   const diff = before ? Math.round(after.total) - Math.round(before.total) : 0;
   return (
     <small>
       {skill.slot} 技 Lv.{after.level}
       {after.estimated ? "（假设）" : ""} · 预计 {rounded(after.total)} （本体{" "}
-      {rounded(after.body)} ＋ 追伤 {rounded(after.extra)}）
+      {rounded(display.body)} ＋ 追伤 {rounded(display.extra)}）
       {before && " · 较原试配 " + (diff > 0 ? "+" : "") + rounded(diff)} · 自身{" "}
       {c.hp}% 血 · 目标防御 {c.enemyDef}
       {after.ignore ? " · 无视防御" : c.broken ? " · 破防" : ""}
@@ -251,7 +259,7 @@ export function EventPage({
   options: Options;
   mode: Scope;
   setMode: (m: Scope) => void;
-  ideal: (u: Member, key?: string) => void;
+  ideal: (u: Member, key?: string, copy?: Target) => void;
   team: () => void;
 }) {
   const all = r.roster.members;
@@ -523,6 +531,14 @@ export function EventPage({
             {routes.map((v, i) => {
               const u = all.find((u) => u.id === v.unit);
               const t = target(v);
+              const key =
+                v.alternative != null
+                  ? alts[v.alternative].key
+                  : u && tracked
+                    ? matchingPreset(u, libraries[u.id], t)?.key
+                    : undefined;
+              const detached = !!tracked && !key;
+              const canCopy = detached && u && libraries[u.id].items.length < 6;
               return (
                 <div key={i} className="event-route">
                   <div className="rta-line">
@@ -538,19 +554,24 @@ export function EventPage({
                     {u && (
                       <button
                         className="rta-link ml-auto"
-                        onClick={() =>
-                          ideal(
-                            u,
-                            v.alternative != null
-                              ? alts[v.alternative].key
-                              : undefined,
-                          )
-                        }
+                        onClick={() => ideal(u, key, canCopy ? t : undefined)}
                       >
-                        编辑理想面板 →
+                        {detached
+                          ? canCopy
+                            ? "复制已采用条件 →"
+                            : "管理草稿（已满） →"
+                          : "编辑理想面板 →"}
                       </button>
                     )}
                   </div>
+                  {detached && (
+                    <small>
+                      已采用的条件与本地草稿不同。
+                      {canCopy
+                        ? "可另存一套再编辑。"
+                        : "每只最多 6 套，需先在理想面板腾出位置。"}
+                    </small>
+                  )}
                   {v.build && (
                     <small>
                       {statsText(v.build.panel.stats)}

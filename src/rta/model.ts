@@ -501,6 +501,12 @@ export function signature(u: Member, t: Target) {
     v.boost ?? 0,
   ]);
 }
+export function matchingPreset(u: Member, lib: Library, target: Target) {
+  const key = signature(u, target);
+  const active = current(lib);
+  if (signature(u, active.target) === key) return active;
+  return lib.items.find((p) => signature(u, p.target) === key);
+}
 export function alternativesFor(
   units: Member[],
   targets: Target[],

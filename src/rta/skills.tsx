@@ -7,6 +7,7 @@ import {
   BattleInput,
   Entry,
   forecast,
+  displayDamage,
   GearPair,
   liveLevel,
   ArtifactRanking,
@@ -229,6 +230,7 @@ function SkillView(props: Context & { entry: Entry }) {
   const input = lines.at(-1)?.input;
   const result = input && forecast(input);
   const rates = input && artTotals(input.arts);
+  const display = result && displayDamage(result);
   if (input && t?.ideal?.some(Boolean)) {
     const stats = input.panel.stats.map((n, i) =>
       Math.max(n, t.ideal?.[i] || 0, t.min[i]),
@@ -343,18 +345,18 @@ function SkillView(props: Context & { entry: Entry }) {
               此技能有特殊条件。仅计算基础倍率与所选场景，请按实际触发情况调整段数、暴击或本体增伤。
             </small>
           )}
-          {result && input ? (
+          {result && input && display ? (
             <>
               <Curve lines={lines} change={change} />
               <div className="hit-totals">
                 <span>
-                  技能本体 <b>{rounded(result.body)}</b>
+                  技能本体 <b>{rounded(display.body)}</b>
                 </span>
                 <span>
-                  神器追伤 <b>{rounded(result.extra)}</b>
+                  神器追伤 <b>{rounded(display.extra)}</b>
                 </span>
                 <span>
-                  单目标合计 <b>{rounded(result.total)}</b>
+                  单目标合计 <b>{rounded(display.total)}</b>
                 </span>
               </div>
               <small>
@@ -376,20 +378,20 @@ function SkillView(props: Context & { entry: Entry }) {
                   : "暴击概率 " + Math.round(result.crit * 100) + "%"}
               </small>
               <div className="source-bars">
-                {result.sources.map((n, i) => (
+                {display.sources.map((n, i) => (
                   <div key={i}>
                     <b>{["体力", "攻击", "防御", "速度"][i]}追伤</b>
                     <small>
                       {rounded(result.stats[i])} ×{" "}
                       {+(rates?.[218 + i] || 0).toFixed(3)}% / 击
                     </small>
-                    <strong>{rounded(n * result.hits.length)}</strong>
+                    <strong>{rounded(n)}</strong>
                   </div>
                 ))}
               </div>
               <details className="rta-fold">
                 <summary>逐击明细与预测边界</summary>
-                {result.hits.map((h, i) => (
+                {display.hits.map((h, i) => (
                   <div className="rta-line" key={i}>
                     <b>第 {i + 1} 击</b>
                     <span>敌方血量 {(h.ratio * 100).toFixed(1)}%</span>
@@ -402,7 +404,8 @@ function SkillView(props: Context & { entry: Entry }) {
                 <small>
                   按单目标、同倍率逐段估算，目标血量随上一击预估伤害下降，允许溢出伤害。高低血暴伤按对方剩余血量线性计算，首次暴伤仅首击。普通技能按
                   1000 ÷（1142 ＋ 3.572 × 有效防御）减伤，无视防御取防御
-                  0。追伤不暴击、不吃防御和对属性增伤，计入烙印和额外减伤。每项独立取整展示。
+                  0。追伤不暴击、不吃防御和对属性增伤，计入烙印和额外减伤。按合计分配取整差额，逐击可能相差
+                  1。
                 </small>
                 <small>
                   未自动计入其他技能被动、分段倍率变化、条件增伤、反射、持续伤害、炸弹、暴走、属性克制、偏斜、敌人行动及随机浮动。按目标属性触发神器增伤，校准暴击模式与场景后再比较。补到目标曲线仅表示把差额补齐，不代表仓库已有该配装。
@@ -744,8 +747,13 @@ function Artifacts({
             <div key={i} className="art-option">
               <div>
                 <b>{rounded(row.total)} 总伤害</b> · 追伤 {rounded(row.extra)} ·
-                较当前选择 {row.total >= (selected?.total || 0) ? "+" : ""}
-                {rounded(row.total - (selected?.total || 0))}
+                较当前选择{" "}
+                {Math.round(row.total) >= Math.round(selected?.total || 0)
+                  ? "+"
+                  : ""}
+                {rounded(
+                  Math.round(row.total) - Math.round(selected?.total || 0),
+                )}
                 <small>
                   {row.arts.map((g) => artName(g, r.config)).join("　/　")}
                 </small>

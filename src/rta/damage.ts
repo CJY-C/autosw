@@ -505,3 +505,43 @@ export function* rankArtifacts(
     }
   return { best, checked };
 }
+
+// Keep the full precision for simulation and ranking. Allocate rounding
+// remainders to the largest fractions so the displayed rows add up.
+export function displayDamage(f: Forecast) {
+  const total = Math.round(f.total),
+    extra = Math.round(f.extra);
+  const body = total - extra;
+  const distribute = (raw: number[], target: number) => {
+    const out = raw.map(Math.floor);
+    const count = target - out.reduce((a, b) => a + b, 0);
+    const order = raw
+      .map((v, i) => ({ i, frac: v - out[i] }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let i = 0; i < count && i < order.length; i++) out[order[i].i]++;
+    return out;
+  };
+  const bodies = distribute(
+    f.hits.map((h) => h.body),
+    body,
+  );
+  const extras = distribute(
+    f.hits.map((h) => h.extra),
+    extra,
+  );
+  return {
+    total,
+    body,
+    extra,
+    sources: distribute(
+      f.sources.map((v) => v * f.hits.length),
+      extra,
+    ),
+    hits: f.hits.map((h, i) => ({
+      ratio: h.ratio,
+      body: bodies[i],
+      extra: extras[i],
+      total: bodies[i] + extras[i],
+    })),
+  };
+}
