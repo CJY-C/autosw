@@ -118,6 +118,18 @@ async fn rta_plan(
         .map_err(err)?
 }
 #[tauri::command]
+async fn rta_wishes(
+    state: State<'_, App>,
+    account: String,
+    revision: u64,
+    input: autosw::rta::WishRequest,
+) -> Result<autosw::rta::WishList> {
+    let data = state.store()?.rta_snapshot(&account, revision)?;
+    tauri::async_runtime::spawn_blocking(move || data.wishes(input))
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
 async fn preview_rules(
     state: State<'_, App>,
     account: String,
@@ -347,6 +359,7 @@ fn main() {
             report,
             preview_rules,
             rta_plan,
+            rta_wishes,
             rta_track,
             mark,
             export_csv,

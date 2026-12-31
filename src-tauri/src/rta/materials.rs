@@ -103,15 +103,18 @@ impl State {
         // In every prefix of the work list the slowest previous unit must
         // still lead our best roll, and we must lead the fastest next unit.
         let bounds = Bounds {
-            previous: states
-                .iter()
-                .rev()
-                .find(|s| s.index < i)
-                .map(|s| timing::combat(&goals[s.index], &s.low)),
-            next: states
-                .iter()
-                .find(|s| s.index > i)
-                .map(|s| timing::combat(&goals[s.index], &s.high)),
+            previous: goal.earlier(i).find_map(|j| {
+                states
+                    .iter()
+                    .find(|s| s.index == j)
+                    .map(|s| timing::combat(&goals[j], &s.low))
+            }),
+            next: goal.later(i).find_map(|j| {
+                states
+                    .iter()
+                    .find(|s| s.index == j)
+                    .map(|s| timing::combat(&goals[j], &s.high))
+            }),
         };
         let old_high = bounds.gaps(goal, &self.high);
         let old_low = bounds.gaps(goal, &self.low);
@@ -146,7 +149,7 @@ impl State {
                     if (0..2).any(|i| order[i] > old_high[i] || low_order[i] > old_low[i]) {
                         continue;
                     }
-                    let closed = self.high.loss - max.loss
+                    let closed = self.high.loss - max.loss + self.high.distance - max.distance
                         + f64::from(old_high[0] - order[0] + old_high[1] - order[1]) / 6.;
                     let gain = max.score - self.high.score;
                     let guaranteed = min.score - self.low.score;

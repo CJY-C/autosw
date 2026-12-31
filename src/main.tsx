@@ -21,6 +21,8 @@ import {
   FolderSync,
   Grid2X2Check,
   Swords,
+  SlidersHorizontal,
+  Gift,
 } from "lucide-react";
 import { RtaPage } from "./rta/page";
 import { ReviewPage } from "./review";
@@ -40,6 +42,8 @@ const pages = [
   "历史记录",
   "仓库复评",
   "RTA 配装",
+  "活动自选",
+  "理想面板",
 ];
 const icons = [
   LayoutDashboard,
@@ -51,6 +55,8 @@ const icons = [
   History,
   Grid2X2Check,
   Swords,
+  Gift,
+  SlidersHorizontal,
 ];
 function Overview({
   r,
@@ -352,7 +358,7 @@ function App() {
           )}
         </select>
         <small>仓库分析</small>
-        {[7, 8, 0, 1, 2, 3, 4, 5, 6].map((i) => {
+        {[7, 10, 8, 9, 0, 1, 2, 3, 4, 5, 6].map((i) => {
           const name = pages[i];
           const Icon = icons[i];
           return (
@@ -472,8 +478,10 @@ function App() {
                 }
               }}
             />
-          ) : page === 8 ? (
+          ) : [8, 9, 10].includes(page) ? (
             <RtaPage
+              page={page}
+              go={go}
               key={account}
               account={account}
               report={report}

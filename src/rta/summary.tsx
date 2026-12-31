@@ -1,3 +1,4 @@
+import { Battle } from "./pace";
 import { Config, label, Row } from "../types";
 import { Gap, shortfall, Team, Target, Timing } from "./model";
 export function Gaps({
@@ -68,7 +69,7 @@ export function Overview({
   choose: (id: string) => void;
   active: string;
 }) {
-  const { turns, contests } = t;
+  const { contests } = t;
   return (
     <>
       <div className="team-totals">
@@ -112,53 +113,7 @@ export function Overview({
         })}
       </div>
       <Gaps names={names} c={c} gaps={t.gaps} />
-      {turns.length > 0 && (
-        <div className="timing-box">
-          <div className="rta-line">
-            <b>首轮出手预估</b>
-            <small>
-              速度队长 {timing.leader}% · 速度加成 {timing.tower}%
-            </small>
-            {timing.spacing > 0 && (
-              <span
-                className={
-                  t.spacing_loss || t.complete < names.length ? "unmet" : "met"
-                }
-              >
-                {t.complete < names.length
-                  ? "成员缺件"
-                  : t.spacing_loss
-                    ? "顺序速度差合计还缺 " + t.spacing_loss
-                    : "满足顺序和间距"}
-              </span>
-            )}
-          </div>
-          <div className="turns">
-            {turns.map((turn, i) => (
-              <div key={i}>
-                <b>
-                  {i + 1}　{names[targets.findIndex((x) => x.id === turn.id)]}
-                </b>
-                <span>
-                  {turn.repeat
-                    ? "再动"
-                    : turn.tied
-                      ? "同条待核对"
-                      : "战速 " + turn.speed}
-                </span>
-                <small>
-                  第 {turn.tick} 刻 · {turn.bar.toFixed(1)}%
-                </small>
-              </div>
-            ))}
-          </div>
-          <small>
-            按 RTA 每刻战速 × 1.5%
-            推进。首次行动后按所填数值给其他队员拉条。只模拟己方，未计对手、随机效果、加速与被动。
-            {turns.some((x) => x.tied) ? "同条暂按列表顺序。" : ""}
-          </small>
-        </div>
-      )}
+      <Battle team={t} targets={targets} names={names} timing={timing} />
       {contests.length > 0 && (
         <details className="rta-fold">
           <summary>查看争用分配 · {contests.length} 枚</summary>

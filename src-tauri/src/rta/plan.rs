@@ -12,16 +12,32 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedMode {
+    #[default]
+    Auto,
+    Normal,
+    Floor,
+    Zero,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Target {
     pub id: String,
+    pub title: String,
     pub role: Role,
+    pub speed: SpeedMode,
+    pub weights: Option<[f64; 8]>,
     pub sets: Vec<String>,
     pub main: [i64; 3],
     // Bind the physical rune ID, not "whatever is in this slot next time".
     pub locks: [Option<String>; 6],
+    /// None keeps the equipped RTA artifact in that slot.
+    pub artifacts: [Option<String>; 2],
     pub min: Stats,
+    pub ideal: Stats,
     pub focus: usize,
     pub boost: f64,
 }
@@ -29,11 +45,16 @@ impl Default for Target {
     fn default() -> Self {
         Self {
             id: String::new(),
+            title: String::new(),
             role: Role::Support,
+            speed: SpeedMode::Auto,
+            weights: None,
             sets: vec![],
             main: [0; 3],
             locks: Default::default(),
+            artifacts: Default::default(),
             min: [0; 8],
+            ideal: [0; 8],
             focus: 3,
             boost: 0.,
         }
@@ -49,6 +70,11 @@ pub struct Request {
     pub finish: bool,
     pub leader: i32,
     pub tower: i32,
+    pub tower_half: bool,
+    pub tower_auto: bool,
+    pub arena: bool,
+    pub leader_element: i64,
+    pub order: Vec<String>,
     pub spacing: i32,
     pub variant: usize,
     pub budget: Option<u64>,
@@ -62,6 +88,11 @@ impl Default for Request {
             finish: false,
             leader: 0,
             tower: 15,
+            tower_half: false,
+            tower_auto: false,
+            arena: false,
+            leader_element: 0,
+            order: vec![],
             spacing: 0,
             variant: 0,
             budget: None,
@@ -90,12 +121,14 @@ impl Store {
 #[derive(Serialize, Debug, Clone)]
 pub struct Build {
     pub ids: [String; 6],
+    pub artifacts: [Option<String>; 2],
     pub panel: Panel,
     pub changes: u8,
     pub borrowed: u8,
     pub upgrades: u8,
     pub score: f64,
     pub missing: Stats,
+    pub ideal_missing: Stats,
 }
 #[derive(Serialize, Debug)]
 pub struct Preview {
@@ -129,6 +162,9 @@ pub(super) fn main_allowed(slot: i64, c: i64) -> bool {
 impl Target {
     pub(super) fn required(&self) -> Result<[u8; 26]> {
         let mut required = [0; 26];
+        if self.title.chars().count() > 32 {
+            return Err("方案名称最多 32 字".into());
+        }
         if self.sets.len() > 3 {
             return Err("每只魔灵最多选三套".into());
         }
@@ -144,13 +180,28 @@ impl Target {
         if total > 6 {
             return Err(format!("已选套装共需 {total} 枚，超过六个号位"));
         }
+        if self
+            .weights
+            .is_some_and(|w| w.iter().any(|v| !(0.0..=5.0).contains(v)))
+        {
+            return Err("配装属性权重应在 0 至 5 之间".into());
+        }
+        if self
+            .ideal
+            .iter()
+            .zip(self.min)
+            .any(|(&n, m)| n > 0 && n < m)
+        {
+            return Err("理想值应不低于最低线，可留空不设目标".into());
+        }
         if !(0.0..=100.0).contains(&self.boost)
             || self.focus >= 8
             || self
                 .min
                 .iter()
+                .zip(self.ideal)
                 .zip([2_000_000, 100000, 100000, 2000, 100, 1000, 100, 100])
-                .any(|(x, n)| *x < 0 || *x > n)
+                .any(|((&x, y), n)| x < 0 || x > n || y < 0 || y > n)
         {
             return Err("目标面板数值超出范围".into());
         }
@@ -179,10 +230,17 @@ pub(super) struct Goal<'a> {
     pub unit: &'a Unit,
     pub base: Stats,
     pub fixed: Bonus,
+    pub artifacts: [Option<&'a Gear>; 2],
     pub required: [u8; 26],
     pub scale: [f64; 8],
     pub weights: [f64; 8],
     pub present: [Option<String>; 6],
+    pub zero: bool,
+    pub focus: usize,
+    pub order: Vec<usize>,
+    pub tower_tenths: i32,
+    pub leader: i32,
+    pub spacing: i32,
 }
 impl<'a> Goal<'a> {
     pub fn new(data: &'a Snapshot, request: &'a Request, target: &'a Target) -> Result<Self> {
@@ -207,11 +265,53 @@ impl<'a> Goal<'a> {
         if current.conflict {
             return Err(format!("{} 的 RTA 装备冲突，请同步最新整仓", unit.name));
         }
-        let arts = worn
-            .into_iter()
-            .filter(|g| g.kind == "神器")
-            .collect::<Vec<_>>();
-        let fixed = Bonus::fixed(unit, &arts);
+        let mut artifacts = [None; 2];
+        for (i, id) in target.artifacts.iter().enumerate() {
+            let slot = i as i64 + 1;
+            artifacts[i] = if let Some(id) = id {
+                let expected = if i == 0 {
+                    ["", "水", "火", "风", "光", "暗"]
+                        .get(unit.attribute as usize)
+                        .copied()
+                } else {
+                    ["", "攻击型", "防御型", "体力型", "辅助型"]
+                        .get(unit.style as usize)
+                        .copied()
+                };
+                let art = data
+                    .profile
+                    .items
+                    .iter()
+                    .find(|g| {
+                        &g.id == id
+                            && g.kind == "神器"
+                            && g.slot == slot
+                            && expected == Some(g.group.as_str())
+                            && g.level == 15
+                            && matches!((g.main, g.value), (100, 1500.) | (101 | 102, 100.))
+                            && !data.blocked.contains(id)
+                            && g.warnings
+                                .iter()
+                                .all(|s| s == "锁定状态未知" || s == "缺少完整 RTA 装备信息")
+                            && (g.arena_owner.is_some()
+                                || !g.protected.iter().any(|p| p == "RTA 装备"))
+                            && (request.borrow
+                                || g.arena_owner.as_ref().is_none_or(|x| x == &unit.id))
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "{} 的 {} 不可用，请检查神器属性、类型、占用与标记",
+                            unit.name, id
+                        )
+                    })?;
+                Some(art)
+            } else {
+                worn.iter()
+                    .copied()
+                    .find(|g| g.kind == "神器" && g.slot == slot)
+            };
+        }
+        let fixed = Bonus::fixed(unit, &artifacts.into_iter().flatten().collect::<Vec<_>>());
         let scale = [
             base[0] as f64 * 0.08,
             base[1] as f64 * 0.08,
@@ -222,7 +322,43 @@ impl<'a> Goal<'a> {
             8.,
             8.,
         ];
-        let weights = [2, 4, 6, 8, 9, 10, 11, 12].map(|c| target.role.weight(c));
+        let zero =
+            target.speed == SpeedMode::Zero || (target.speed == SpeedMode::Auto && unit.is_leo());
+        if zero
+            && (target.main[0] == 8
+                || required[3] > 0
+                || target.min[3].max(target.ideal[3]) > base[3])
+        {
+            return Err(format!(
+                "{} 的速度 +0 与迅速套、2 号速度或速度目标冲突，请调整条件或手动改用常规配速",
+                unit.name
+            ));
+        }
+        let mut weights = target
+            .weights
+            .unwrap_or_else(|| super::gaps::CODES.map(|c| target.role.weight(c)));
+        let constrained = zero || target.speed == SpeedMode::Floor;
+        if constrained {
+            weights[3] = 0.;
+        }
+        // Old saved targets used speed as the default tie-break even on Leo.
+        let focus = if constrained && target.focus == 3 {
+            0
+        } else {
+            target.focus
+        };
+        let order = super::timing::order(data, request);
+        let spacing = if unit.is_leo() { 0 } else { request.spacing };
+        let tower_tenths = match (request.tower_auto, data.profile.roster.speed_tower.as_ref()) {
+            (true, Some(t)) => t.tenths,
+            (true, None) => 0,
+            _ => request.tower * 10 + if request.tower_half { 5 } else { 0 },
+        };
+        let leader = if request.leader_element == 0 || request.leader_element == unit.attribute {
+            request.leader
+        } else {
+            0
+        };
         Ok(Self {
             data,
             request,
@@ -230,11 +366,31 @@ impl<'a> Goal<'a> {
             unit,
             base,
             fixed,
+            artifacts,
             required,
             scale,
             weights,
+            zero,
+            focus,
+            order,
+            tower_tenths,
+            leader,
+            spacing,
             present: current.runes,
         })
+    }
+    pub fn set_value(&self, name: &str) -> f64 {
+        if name == "迅速" && (self.zero || self.target.speed == SpeedMode::Floor) {
+            0.
+        } else {
+            self.target.role.set_value(name)
+        }
+    }
+    pub fn speed_allowed(&self, r: &Gear) -> bool {
+        !self.zero
+            || (r.main != 8
+                && r.innate.is_none_or(|(code, _)| code != 8)
+                && r.subs.iter().all(|s| s.code != 8))
     }
     pub fn gear(&self, index: usize) -> &Gear {
         &self.data.profile.items[index]
@@ -242,9 +398,32 @@ impl<'a> Goal<'a> {
     pub fn missing(&self, stats: Stats) -> Stats {
         std::array::from_fn(|i| (self.target.min[i] - stats[i]).max(0))
     }
+    pub fn ideal_missing(&self, stats: Stats) -> Stats {
+        std::array::from_fn(|i| (self.target.ideal[i] - stats[i]).max(0))
+    }
+    pub fn wanted(&self, stats: Stats) -> Stats {
+        std::array::from_fn(|i| (self.target.ideal[i].max(self.target.min[i]) - stats[i]).max(0))
+    }
+    // Compare shortfalls in equivalent high rolls. A zero role weight
+    // should not erase a player's explicitly entered soft target.
+    pub fn distance(&self, stats: Stats) -> f64 {
+        self.ideal_missing(stats)
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| {
+                f64::from(n) / self.scale[i]
+                    * if self.weights[i] > 0. {
+                        self.weights[i]
+                    } else {
+                        1.
+                    }
+            })
+            .sum()
+    }
     pub fn build(&self, c: &Candidate) -> Build {
         Build {
             ids: c.ids.map(|i| self.gear(i).id.clone()),
+            artifacts: self.artifacts.map(|a| a.map(|g| g.id.clone())),
             panel: Panel {
                 stats: c.stats,
                 sets: panel::names(&c.active),
@@ -254,6 +433,7 @@ impl<'a> Goal<'a> {
             upgrades: c.upgrades,
             score: (c.score * 100.).round() / 100.,
             missing: self.missing(c.stats),
+            ideal_missing: self.ideal_missing(c.stats),
         }
     }
 }
@@ -266,6 +446,8 @@ impl Request {
         if !matches!(self.min_level, 0 | 3 | 6 | 9 | 12 | 15)
             || !(0..=100).contains(&self.leader)
             || !(0..=15).contains(&self.tower)
+            || (self.tower == 15 && self.tower_half)
+            || !(0..=5).contains(&self.leader_element)
             || !(0..=100).contains(&self.spacing)
             || self.variant > 2
             || self.budget.is_some_and(|n| n > 9_007_199_254_740_991)
@@ -284,10 +466,25 @@ impl Request {
                 }
             }
         }
-        self.members
+        if !self.order.is_empty()
+            && (self.order.len() != units.len() || self.order.iter().any(|id| !units.remove(id)))
+        {
+            return Err("出手顺序必须恰好包含每位队员一次".into());
+        }
+        let goals = self
+            .members
             .iter()
             .map(|t| Goal::new(data, self, t))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        let mut used = HashSet::new();
+        for g in &goals {
+            for art in g.artifacts.into_iter().flatten() {
+                if !used.insert(&art.id) {
+                    return Err(format!("{} 被队员重复使用，请更换其中一件神器", art.id));
+                }
+            }
+        }
+        Ok(goals)
     }
 }
 

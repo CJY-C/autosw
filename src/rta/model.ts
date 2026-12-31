@@ -32,6 +32,7 @@ export type Equipped = {
 export type Member = {
   id: string;
   master: number;
+  leo: boolean;
   name: string;
   attribute: number;
   style: number;
@@ -57,6 +58,9 @@ export type Craft = {
 };
 export type Roster = {
   members: Member[];
+  role_weights: Record<Role, Stats>;
+  catalog: Record<number, import("./damage").Entry>;
+  speed_tower: { level: number; tenths: number; source: string } | null;
   crafts: Craft[];
   mana: number | null;
   upgrade_cost: number[];
@@ -81,6 +85,7 @@ export function findUnits(
   aliases: Aliases,
   query: string,
   scope: string,
+  catalog?: Roster["catalog"],
 ) {
   const q = query.toLowerCase().trim();
   return units.filter(
@@ -94,8 +99,10 @@ export function findUnits(
         u.name,
         u.id,
         u.master,
+        catalog?.[u.master]?.unit.name,
         styles[u.style],
         elements[u.attribute],
+        u.leo ? "风龙骑士 Leo 利奥" : "",
       ]
         .join(" ")
         .toLowerCase()
@@ -114,13 +121,19 @@ export function source(g: Row, owners: Map<string, string>, target: string) {
 }
 export const delta = (n: number) => (n > 0 ? "+" + n : n < 0 ? String(n) : "—");
 import type { Role } from "../types";
+export type SpeedMode = "auto" | "normal" | "floor" | "zero";
 export type Target = {
+  speed?: SpeedMode;
+  weights?: Stats | null;
+  title?: string;
   id: string;
   role: Role;
   sets: string[];
   main: [number, number, number];
   locks: (string | null)[];
+  artifacts?: (string | null)[];
   min: Stats;
+  ideal?: Stats;
   focus: number;
   boost?: number;
 };
@@ -130,19 +143,52 @@ export type Options = {
   finish: boolean;
   budget?: number | null;
 };
-export type Timing = { leader: number; tower: number; spacing: number };
+export type Timing = {
+  leader: number;
+  tower: number;
+  spacing: number;
+  tower_half?: boolean;
+  tower_auto?: boolean;
+  order?: string[];
+  arena?: boolean;
+  leader_element?: number;
+};
+export const initialTiming: Timing = {
+  leader: 0,
+  tower: 0,
+  tower_auto: true,
+  spacing: 0,
+};
+export function orderFor(keys: string[], order?: string[]) {
+  const keep = [...new Set(order ?? [])].filter((id) => keys.includes(id));
+  return [...keep, ...keys.filter((id) => !keep.includes(id))];
+}
+export function timingFor(keys: string[], timing: Timing) {
+  return {
+    ...timing,
+    order: timing.order?.length ? orderFor(keys, timing.order) : [],
+  };
+}
+export function towerValue(timing: Partial<Timing>, roster: Roster) {
+  return timing.tower_auto
+    ? (roster.speed_tower?.tenths ?? 0) / 10
+    : (timing.tower ?? 15) + (timing.tower_half ? 0.5 : 0);
+}
+
 export type Request = Options & {
   members: Target[];
   variant?: number;
 } & Partial<Timing>;
 export type Build = {
   ids: string[];
+  artifacts: (string | null)[];
   panel: Panel;
   changes: number;
   borrowed: number;
   upgrades: number;
   score: number;
   missing: Stats;
+  ideal_missing: Stats;
 };
 export type Preview = {
   id: string;
@@ -154,7 +200,7 @@ export type Preview = {
 };
 export type Gap = {
   member: number;
-  kind: "slot" | "pin" | "stat" | "fixed" | "order" | "combination";
+  kind: "slot" | "pin" | "stat" | "ideal" | "fixed" | "order" | "combination";
   slot: number;
   group: string;
   main: number;
@@ -172,10 +218,23 @@ export type Team = {
   complete: number;
   met: number;
   spacing_loss: number;
+  leo_team: boolean;
+  speeds: ({
+    base: number;
+    flat: number;
+    swift: number;
+    leader: number;
+    tower_tenths: number;
+    combat: number;
+    effective: number;
+    leo: boolean;
+    short: number;
+  } | null)[];
   compared: number;
   turns: {
     id: string;
     speed: number;
+    effective: number;
     tick: number;
     bar: number;
     tied: boolean;
@@ -207,25 +266,36 @@ export const mainOptions = [
 export const caps = [2000000, 100000, 100000, 2000, 100, 1000, 100, 100];
 export function suggested(u: Member): Target {
   const sets = u.arena.panel?.sets ?? [];
-  const role = sets.includes("迅速")
-    ? "lead"
-    : sets.includes("绝望")
-      ? "control"
-      : u.style === 1
-        ? "attack"
-        : u.style === 2
-          ? "defense"
-          : u.style === 3
-            ? "bruiser"
-            : "support";
+  const role = u.leo
+    ? "bruiser"
+    : sets.includes("迅速")
+      ? "lead"
+      : sets.includes("绝望")
+        ? "control"
+        : u.style === 1
+          ? "attack"
+          : u.style === 2
+            ? "defense"
+            : u.style === 3
+              ? "bruiser"
+              : "support";
   return {
     id: u.id,
     role,
-    sets: [],
+    sets: u.leo ? [sets.includes("暴走") ? "暴走" : "绝望", "封印"] : [],
+    speed: "auto",
     main: [0, 0, 0],
     min: [0, 0, 0, 0, 0, 0, 0, 0],
     locks: Array(6).fill(null),
-    focus: 3,
+    focus: u.leo
+      ? 0
+      : role === "attack"
+        ? 1
+        : role === "defense"
+          ? 2
+          : role === "lead" || role === "control"
+            ? 3
+            : 0,
   };
 }
 export const optionsKey = (account: string) =>
@@ -266,7 +336,10 @@ export function shortfall(g: Gap) {
   const stat = g.stat === null ? "" : statNames[g.stat];
   if (g.kind === "fixed")
     return stat + "差 " + g.short + "，已有主属性或固定号位限制，请先调整条件";
-  const head = (g.kind === "order" ? "出手顺序差 " : stat + "差 ") + g.short;
+  const head =
+    (g.kind === "order"
+      ? "出手顺序差 "
+      : (g.kind === "ideal" ? "理想" : "") + stat + "差 ") + g.short;
   if (g.need > g.ancient_limit)
     return head + "，单枚不足以补齐，需要多件共同提升";
   return (
@@ -347,3 +420,170 @@ export function powerCost(cost: number[], levels: number[], target: number) {
     return null;
   return levels.reduce((sum, n) => sum + cost[target] - cost[n], 0);
 }
+
+export function speedFor(u: Member, t: Target) {
+  return !t.speed || t.speed === "auto" ? (u.leo ? "zero" : "normal") : t.speed;
+}
+export function effectiveTarget(u: Member, t: Target): Target {
+  return speedFor(u, t) !== "normal" && t.focus === 3 ? { ...t, focus: 0 } : t;
+}
+export function withSpeed(u: Member, t: Target, speed: SpeedMode): Target {
+  // Do not drop IDs, set choices or stat floors when changing policies.
+  // Incompatible choices are shown explicitly and can be corrected.
+  return effectiveTarget(u, { ...t, speed });
+}
+export function labelTarget(t: Target) {
+  return t.title?.trim() || t.sets.join("＋") || "自由配装";
+}
+export type Preset = { key: string; target: Target; compare: boolean };
+export type Library = { active: string; items: Preset[] };
+export type Libraries = Record<string, Library>;
+export function defaultLibrary(u: Member, legacy?: Target): Library {
+  const base = suggested(u);
+  const items: Preset[] = [];
+  const add = (key: string, t: Target) =>
+    items.push({ key, target: effectiveTarget(u, t), compare: true });
+  if (legacy) add("legacy", legacy);
+  if (u.leo) {
+    for (const set of base.sets[0] === "暴走"
+      ? ["暴走", "绝望"]
+      : ["绝望", "暴走"])
+      add(set, { ...base, sets: [set, "封印"] });
+  } else if (!items.length) add("base", base);
+  return { items, active: items[0].key };
+}
+export function current(lib: Library) {
+  return lib.items.find((p) => p.key === lib.active) ?? lib.items[0];
+}
+export function editPreset(lib: Library, target: Target): Library {
+  const chosen = current(lib);
+  if (target.id !== chosen.target.id) return lib;
+  return {
+    ...lib,
+    items: lib.items.map((p) => (p === chosen ? { ...p, target } : p)),
+  };
+}
+export function duplicate(
+  lib: Library,
+  source: Target = current(lib).target,
+): Library {
+  if (lib.items.length >= 6 || source.id !== current(lib).target.id) return lib;
+  let n = 1;
+  while (lib.items.some((p) => p.key === "copy" + n)) n++;
+  const key = "copy" + n;
+  const title = labelTarget(source).slice(0, 23) + " · 副本" + n;
+  return {
+    active: key,
+    items: [...lib.items, { key, target: { ...source, title }, compare: true }],
+  };
+}
+export function removePreset(lib: Library): Library {
+  if (lib.items.length < 2) return lib;
+  const items = lib.items.filter((x) => x !== current(lib));
+  return { items, active: items[0].key };
+}
+// Compare effective constraints, independent of serde defaults, field order,
+// title and the order in which required sets were selected.
+export function signature(u: Member, t: Target) {
+  const v = effectiveTarget(u, t);
+  return JSON.stringify([
+    v.id,
+    v.role,
+    speedFor(u, v),
+    v.weights ?? null,
+    [...v.sets].sort(),
+    v.main,
+    v.locks,
+    v.artifacts ?? [null, null],
+    v.min,
+    v.ideal ?? emptyStats(),
+    v.focus,
+    v.boost ?? 0,
+  ]);
+}
+export function alternativesFor(
+  units: Member[],
+  targets: Target[],
+  libraries: Libraries,
+): Preset[] {
+  return targets.flatMap((t) => {
+    const u = units.find((x) => x.id === t.id);
+    if (!u) return [];
+    const seen = new Set([signature(u, t)]);
+    return (libraries[t.id] ?? defaultLibrary(u)).items.filter((p) => {
+      const key = signature(u, p.target);
+      if (!p.compare || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  });
+}
+
+export function emptyStats(): Stats {
+  return [0, 0, 0, 0, 0, 0, 0, 0];
+}
+export function setStat(
+  t: Target,
+  key: "min" | "ideal",
+  i: number,
+  value: number,
+  offset = 0,
+): Target {
+  const stats = [...(t[key] ?? emptyStats())] as Stats;
+  stats[i] = value > 0 ? Math.min(caps[i], Math.floor(value) + offset) : 0;
+  return { ...t, [key]: stats };
+}
+export function fromPanel(u: Member, t: Target, p: Panel): Stats {
+  return p.stats.map((v, i) =>
+    i === 3 && speedFor(u, t) === "zero" ? 0 : Math.min(v, caps[i]),
+  ) as Stats;
+}
+export function statsText(values?: Stats) {
+  return (
+    values
+      ?.map((n, i) => (n ? statNames[i] + " " + n : ""))
+      .filter(Boolean)
+      .join(" · ") || ""
+  );
+}
+export type Wish = {
+  group: string;
+  slot: number;
+  main: number;
+  subs: [number, number][];
+  missing: number;
+  available: number;
+  busy: number;
+  below: string[];
+  after: Stats | null;
+  combat: number | null;
+  order_gap: number | null;
+  met: boolean;
+  gain: number;
+  relief: number;
+  ideal_gain: number;
+  value: number;
+  fallback: boolean;
+};
+export type Route = {
+  unit: string;
+  alternative: number | null;
+  build: Build | null;
+  combat: number | null;
+  order_gap: number | null;
+  speed_cap: number | null;
+  artifacts: (string | null)[];
+  zero: boolean;
+  trimmed: boolean;
+  note: string | null;
+  choices: Wish[];
+  remedies: { id: string; kind: string; reason: string }[];
+};
+export type WishList = { revision: number; routes: Route[] };
+export type WishInput = {
+  request: Request;
+  excluded: string[];
+  alternatives: Target[];
+  ancient: boolean;
+  group: string | null;
+};

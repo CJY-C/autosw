@@ -300,3 +300,87 @@ fn cannot_repeat_instances_or_exceed_accepted_boost_and_tower_bounds() {
     q.tower = 40;
     assert!(data.plan(q).is_err());
 }
+
+#[test]
+fn independent_opening_order_moves_only_the_spacing_constraint() {
+    let (s, mut q) = contested(true);
+    q.spacing = 1;
+    let first = s.plan(q.clone()).unwrap().team;
+    assert!(first.spacing_loss > 0);
+    assert!(first
+        .gaps
+        .iter()
+        .any(|g| g.kind == "order" && g.member == 0));
+    q.order = vec!["602".into(), "601".into()];
+    let second = s.plan(q.clone()).unwrap().team;
+    assert_eq!(second.spacing_loss, 0);
+    assert_eq!(second.met, 2);
+    assert_eq!(second.builds[0].as_ref().unwrap().ids[0], "符文-1001");
+    assert_eq!(second.turns[0].id, "602");
+    q.order = vec!["601".into(), "601".into()];
+    assert!(s.plan(q.clone()).unwrap_err().contains("出手顺序"));
+    q.order = vec!["601".into()];
+    assert!(s.plan(q).is_err());
+}
+
+#[test]
+fn account_speed_bonus_reads_modern_and_legacy_rows_without_double_counting() {
+    use serde_json::{json, Value};
+    let mut f: Value = serde_json::from_slice(DATA).unwrap();
+    let mut q = request();
+    for (i, n) in (1001..=1006).enumerate() {
+        q.members[0].locks[i] = Some(format!("符文-{n}"))
+    }
+    q.tower_auto = true;
+    q.leader = 24;
+    f["deco_list"] = json!([{"master_id":6,"level":20}]);
+    for (field, expected) in [
+        (None, Some(150)),
+        (Some(json!({"14":{"skill_id":"14","level":"3"}})), Some(25)),
+        (Some(json!([{"skill_id":14,"level":19}])), Some(145)),
+        (Some(json!([{"skill_id":14,"level":21}])), None),
+        (
+            Some(json!([{"skill_id":14,"level":10},{"skill_id":14,"level":19}])),
+            None,
+        ),
+        (Some(json!([{"skill_id":4,"level":20}])), None),
+        (Some(json!([{"skill_id":14,"level":0}])), Some(0)),
+    ] {
+        if let Some(field) = field {
+            f["wizard_skill_list"] = field;
+        }
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        s.save(parse(f.to_string().as_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            s.report(W, None)
+                .unwrap()
+                .roster
+                .info
+                .speed_tower
+                .map(|x| x.tenths),
+            expected
+        );
+        let data = snapshot(&s);
+        let p = data.plan(q.clone()).unwrap();
+        let v = p.team.speeds[0].as_ref().unwrap();
+        assert_eq!(
+            (v.base, v.flat, v.swift, v.leader, v.tower_tenths),
+            (103, 92, 25, 24, expected.unwrap_or(0))
+        );
+        assert_eq!(
+            v.combat,
+            195 + (103 * (490 + expected.unwrap_or(0)) + 999) / 1000
+        );
+        let mut custom = q.clone();
+        custom.tower_auto = false;
+        custom.tower = 10;
+        custom.tower_half = true;
+        custom.leader_element = 3;
+        custom.arena = true;
+        let a = data.plan(custom).unwrap().team;
+        assert_eq!(a.speeds[0].as_ref().unwrap().leader, 0);
+        assert_eq!(a.turns[0].speed, 232);
+        assert_eq!(a.turns[0].tick, 7);
+        assert!(a.turns[0].tick < p.team.turns[0].tick);
+    }
+}

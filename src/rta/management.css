@@ -1,0 +1,471 @@
+/* Shared profile library */
+@media (max-height: 900px) {
+  aside {
+    padding: 17px 13px;
+    gap: 3px;
+  }
+  aside button {
+    padding: 9px 12px;
+  }
+  aside select {
+    margin: 13px 0;
+  }
+}
+@media (max-height: 735px) {
+  aside {
+    padding: 12px;
+    gap: 2px;
+  }
+  aside button {
+    padding: 6px 11px;
+  }
+  aside small,
+  aside footer {
+    padding: 5px 11px;
+  }
+  aside select {
+    margin: 8px 0;
+  }
+}
+.rta-page .rta-link {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.rta-page button:focus-visible {
+  outline: 2px solid #269977;
+  outline-offset: 2px;
+}
+.rta-page select {
+  max-width: 100%;
+}
+.presets {
+  border-block: 1px solid var(--border);
+  padding: 11px 0;
+  margin: 12px 0;
+}
+.preset-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset-list button {
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  background: #f3f6f5;
+  border-radius: 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.preset-list button small {
+  opacity: 0.74;
+  color: inherit;
+}
+.preset-list [aria-pressed="true"] {
+  background: #155c4d;
+  color: white;
+}
+.presets > small,
+.preset-editor > small {
+  margin-top: 6px;
+}
+.preset-editor {
+  padding: 12px 0 3px;
+}
+.preset-editor input:not([type="checkbox"]) {
+  height: 30px;
+}
+.ideal-heading {
+  margin: 15px 0 6px;
+}
+.ideal-table {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: auto;
+}
+.ideal-table table {
+  margin: 0;
+  text-align: center;
+  white-space: nowrap;
+  min-width: 474px;
+}
+.ideal-table td,
+.ideal-table th {
+  padding: 5px 2px;
+}
+.ideal-table th {
+  font-weight: 600;
+}
+.ideal-table thead th {
+  padding: 8px 3px;
+  font-size: 12px;
+}
+.ideal-table tbody th {
+  background: none;
+  color: #204236;
+}
+.ideal-table tbody tr:last-child > * {
+  border: 0;
+}
+.ideal-table tbody tr:hover,
+.ideal-table td:nth-child(5) {
+  background: #f5faf7;
+}
+.ideal-table .ideal-bad td,
+.ideal-table input[aria-invalid="true"] {
+  background: #fff4ee;
+  color: #a94728;
+}
+.ideal-table input[type="number"] {
+  max-width: 84px;
+  width: 100%;
+  height: 29px;
+  text-align: center;
+  appearance: textfield;
+  padding: 0 2px;
+  border-radius: 6px;
+}
+.ideal-table input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.ideal-table td:nth-child(5) input {
+  border-color: #b0d5c4;
+}
+.ideal-table td:last-child input {
+  max-width: 55px;
+}
+.ideal-table td input:disabled {
+  background: #f3f5f4;
+  color: #92a19b;
+}
+.ideal-table td:nth-child(4),
+.ideal-table td:nth-child(5) {
+  width: 14%;
+}
+.ideal-table td:last-child {
+  width: 11%;
+}
+.ideal-table td:first-child {
+  width: 10%;
+}
+.ideal-table .ideal-ok,
+.rta-page .met {
+  color: #107355;
+}
+.ideal-table .ideal-short,
+.rta-page .unmet {
+  color: #ab571d;
+}
+/* Team pace */
+.pace {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 13px;
+}
+.turn-order {
+  margin-top: 8px;
+  gap: 5px;
+}
+.pace-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  background: #f3f7f5;
+  padding: 6px;
+  color: #29544b;
+}
+.pace-node svg {
+  width: 14px;
+  height: 14px;
+}
+.pace .speed-controls {
+  margin: 9px 0 5px;
+}
+.pace select {
+  height: 31px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.speed-breakdown {
+  margin: 10px 0;
+}
+.speed-breakdown > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.speed-breakdown b:first-child {
+  min-width: 96px;
+}
+.speed-breakdown span:first-of-type {
+  color: #536f65;
+}
+.speed-breakdown b:nth-child(3) {
+  margin-left: auto;
+}
+/* Event choices */
+.event-page section {
+  margin-bottom: 12px;
+}
+.event-page .rta-line select {
+  font-size: 13px;
+  height: 32px;
+  padding: 0 7px;
+}
+.event-filters {
+  margin: 12px 0 8px;
+}
+.event-pick {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-top: 10px;
+  overflow: hidden;
+}
+.event-pick summary {
+  display: grid;
+  grid-template-columns: 34px 1fr 1.3fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 13px;
+}
+.event-pick summary:hover,
+.event-pick[open] summary {
+  background: #f6faf8;
+}
+.event-pick summary b {
+  display: block;
+  margin-bottom: 2px;
+}
+.pick-num {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #eef4f1;
+  color: #49635e;
+  font-weight: 700;
+}
+.event-pick.first {
+  border-color: #99ccba;
+}
+.event-pick.first summary {
+  background: #eff9f4;
+}
+.event-pick.first .pick-num {
+  color: white;
+  background: #13745b;
+}
+.event-pick.first summary b {
+  color: #0d5f45;
+}
+.event-detail,
+.event-route {
+  padding: 13px 15px;
+  border-top: 1px solid var(--border);
+}
+.event-detail small,
+.event-route small,
+.event-detail .rta-line + div {
+  margin-top: 5px;
+}
+.event-route {
+  margin: 9px 0;
+  padding-inline: 0;
+}
+.event-page .rta-fold p {
+  margin-bottom: 6px;
+}
+/* Skill and damage estimates */
+.skill-lab {
+  margin: 14px 0;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.skill-lab > *:not(.skill-toggle) {
+  margin-inline: 14px;
+}
+.skill-lab .skill-toggle {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  background: #f4f8f7;
+  padding: 11px 14px;
+  text-align: left;
+}
+.skill-toggle span:last-child {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.skill-cards,
+.art-pair,
+.source-bars,
+.hit-totals {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+.skill-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(153px, 100%), 1fr));
+}
+.skill-cards button {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.skill-cards button[aria-pressed="true"] {
+  border-color: #86bea8;
+  background: #eef9f3;
+  color: #14533f;
+}
+.skill-cards span {
+  font-size: 12px;
+}
+.skill-lab .dmg-settings {
+  margin-top: 10px;
+}
+.skill-lab .dmg-settings input[type="number"] {
+  height: 30px;
+  width: 70px;
+  padding: 0 4px;
+}
+.dmg-settings input[aria-label="目标最大体力"] {
+  width: 90px;
+}
+.dmg-settings label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.skill-lab select {
+  height: 31px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.rta-curve {
+  margin: 14px 0;
+}
+.rta-curve svg {
+  cursor: crosshair;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.rta-curve text {
+  font: 13px system-ui;
+  fill: #60796e;
+}
+.chart-legend,
+.curve-control,
+.art-option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+}
+.chart-legend {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.chart-legend b {
+  font-size: 16px;
+}
+.curve-control input[type="range"] {
+  flex: 1;
+  border: none;
+  height: 20px;
+  padding: 0;
+}
+.curve-control b {
+  min-width: 49px;
+}
+.hit-totals {
+  grid-template-columns: repeat(3, 1fr);
+  background: #eff8f3;
+  border-radius: 9px;
+  padding: 10px;
+}
+.hit-totals b {
+  display: block;
+  color: #12533f;
+  font-size: 20px;
+}
+.hit-totals span {
+  display: block;
+  color: #517066;
+  font-size: 12px;
+  text-align: center;
+}
+.source-bars {
+  grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+}
+.source-bars > div {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.source-bars strong {
+  font-size: 16px;
+  color: #215549;
+}
+.art-choices {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding: 13px 0;
+}
+.art-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.art-pair > div {
+  background: #f6f9f8;
+  padding: 10px;
+  border-radius: 8px;
+}
+.art-pair select {
+  width: 100%;
+  margin-block: 5px;
+}
+.art-option {
+  border-top: 1px solid var(--border);
+  padding: 9px 0;
+}
+.art-option button {
+  white-space: nowrap;
+}
+@media (max-width: 1140px) {
+  .rta-page section.rta-work {
+    padding: 12px;
+  }
+  .ideal-table table {
+    font-size: 12px;
+  }
+  .event-pick summary {
+    gap: 7px;
+  }
+  .event-pick summary .rta-tag {
+    display: none;
+  }
+  .event-pick summary {
+    grid-template-columns: 30px 1fr 1.3fr;
+  }
+}

@@ -1,3 +1,15 @@
+import { SkillLab } from "./skills";
+import { Presets } from "./library";
+import { Ideal } from "./ideal";
+import { EventPage, Scope } from "./events";
+import {
+  Libraries,
+  Library,
+  defaultLibrary,
+  editPreset,
+  current,
+  effectiveTarget,
+} from "./model";
 import { useState, useMemo } from "react";
 import { Star, PackageOpen, Swords, Search } from "lucide-react";
 import { Report } from "../types";
@@ -15,10 +27,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { Following } from "./advice";
 import { Tracking } from "./model";
 import { Planner } from "./planner";
-import { Target, Options, suggested, optionsKey, defaults } from "./model";
+import { Target, Options, optionsKey, defaults } from "./model";
 import { Current } from "./sheet";
 import { Inventory } from "./inventory";
 import "./rta.css";
+import "./management.css";
 
 import { useLocal } from "./useLocal";
 import { TeamPage } from "./team";
@@ -65,10 +78,14 @@ function UnitTitle({
 }
 export function RtaPage({
   account,
+  page,
+  go,
   report: r,
   refresh,
 }: {
   account: string;
+  page: number;
+  go: (page: number) => void;
   report: Report;
   refresh: () => Promise<boolean>;
 }) {
@@ -87,6 +104,7 @@ export function RtaPage({
         value,
       });
       if (await refresh()) {
+        scopeTo(value ? "adopted" : "team");
         show("following");
         document.querySelector("main")?.scrollTo(0, 0);
       }
@@ -98,12 +116,51 @@ export function RtaPage({
   }
   const actions = { saving, apply };
   const [planning, view] = useState(false);
-  const [targets, edit] = useLocal<Record<string, Target>>(
+  const [legacy] = useLocal<Record<string, Target>>(
     "autosw.rta.targets.v1." + account,
     {},
   );
   const [options, change] = useLocal<Options>(optionsKey(account), defaults);
-  const saveTarget = (t: Target) => edit({ ...targets, [t.id]: t });
+  const [books, write] = useLocal<Libraries>(
+    "autosw.rta.libraries.v2." + account,
+    {},
+  );
+  const [source, scopeTo] = useState<Scope>(r.tracking ? "adopted" : "team");
+  const ideal = page === 10;
+  const libraries = useMemo(
+    () =>
+      Object.fromEntries(
+        members.map((u) => {
+          const saved = books[u.id];
+          const lib = saved?.items?.length
+            ? saved
+            : defaultLibrary(u, legacy[u.id]);
+          return [
+            u.id,
+            {
+              ...lib,
+              items: lib.items.map((p) => ({
+                ...p,
+                target: effectiveTarget(u, p.target),
+              })),
+            },
+          ];
+        }),
+      ),
+    [books, legacy, members],
+  ) as Libraries;
+  const library = (u: Member) => ({
+    lib: libraries[u.id],
+    write: (lib: Library) => write({ ...books, [u.id]: lib }),
+    adopted: r.tracking?.settings.request.members.find((m) => m.id === u.id),
+  });
+  function saveTarget(t: Target) {
+    write({ ...books, [t.id]: editPreset(libraries[t.id], t) });
+  }
+  const openEvent = (mode: Scope) => {
+    scopeTo(mode);
+    go(9);
+  };
   const [scope, filter] = useState(members.some(isPriority) ? "常用" : "全部");
   const [query, search] = useState("");
   const [selected, select] = useLocal("autosw.unit." + account, "");
@@ -113,48 +170,96 @@ export function RtaPage({
     () => new Map(members.map((u) => [u.id, display(u, aliases)])),
     [members, aliases],
   );
-  const units = findUnits(members, aliases, query, scope);
+  const units = findUnits(members, aliases, query, scope, r.roster.catalog);
   const u = units.find((u) => u.id === selected) ?? units[0];
+  const openIdeal = (unit: Member, key?: string) => {
+    filter("全部");
+    search("");
+    select(unit.id);
+    const { lib, write } = library(unit);
+    if (key && lib.items.some((x) => x.key === key))
+      write({ ...lib, active: key });
+    show("units");
+    go(10);
+  };
+  const switchTo = (tab: string) => {
+    show(tab);
+    go(8);
+  };
+  if (page === 9)
+    return (
+      <div className="rta-page">
+        <EventPage
+          account={account}
+          r={r}
+          libraries={libraries}
+          byId={byId}
+          owners={owners}
+          unit={u}
+          options={options}
+          mode={source}
+          setMode={scopeTo}
+          ideal={openIdeal}
+          team={() => switchTo("team")}
+        />
+      </div>
+    );
   return (
     <div className="rta-page">
-      <div className="rta-tabs rta-line">
-        <Button
-          variant={tab === "units" ? "default" : "outline"}
-          onClick={() => show("units")}
-        >
-          <Swords />
-          魔灵与配装
-        </Button>
-        <Button
-          variant={tab === "team" ? "default" : "outline"}
-          onClick={() => show("team")}
-        >
-          <UsersRound />
-          联合配装
-        </Button>
-        <Button
-          variant={tab === "crafts" ? "default" : "outline"}
-          onClick={() => show("crafts")}
-        >
-          <PackageOpen />
-          精炼库存
-        </Button>
-        <Button
-          variant={tab === "following" ? "default" : "outline"}
-          onClick={() => show("following")}
-        >
-          当前需求{r.tracking ? " · " + r.tracking.advice.needs.length : ""}
-        </Button>
-        <small className="ml-auto">
-          整仓蓝水 <b>{mana?.toLocaleString() ?? "未知"}</b>
-        </small>
-      </div>
+      {!ideal && (
+        <div className="rta-tabs rta-line">
+          <Button
+            variant={tab === "units" ? "default" : "outline"}
+            onClick={() => show("units")}
+          >
+            <Swords />
+            魔灵与配装
+          </Button>
+          <Button
+            variant={tab === "team" ? "default" : "outline"}
+            onClick={() => show("team")}
+          >
+            <UsersRound />
+            联合配装
+          </Button>
+          <Button
+            variant={tab === "crafts" ? "default" : "outline"}
+            onClick={() => show("crafts")}
+          >
+            <PackageOpen />
+            精炼库存
+          </Button>
+          <Button
+            variant={tab === "following" ? "default" : "outline"}
+            onClick={() => show("following")}
+          >
+            当前需求{r.tracking ? " · " + r.tracking.advice.needs.length : ""}
+          </Button>
+          <button
+            className="rta-link"
+            onClick={() =>
+              openEvent(
+                tab === "following" && r.tracking
+                  ? "adopted"
+                  : tab === "units"
+                    ? "solo"
+                    : "team",
+              )
+            }
+          >
+            活动自选 →
+          </button>
+          <small className="ml-auto">
+            整仓蓝水 <b>{mana?.toLocaleString() ?? "未知"}</b>
+          </small>
+        </div>
+      )}
       {message && <p className="rta-warn">{message}</p>}
-      {tab === "following" ? (
+      {!ideal && tab === "following" ? (
         <Following r={r} actions={actions} byId={byId} owners={owners} />
-      ) : tab === "crafts" ? (
+      ) : !ideal && tab === "crafts" ? (
         <Inventory r={r} />
-      ) : tab === "team" && members.length ? (
+      ) : !ideal && tab === "team" && members.length ? (
         <TeamPage
           actions={actions}
           account={account}
@@ -164,7 +269,9 @@ export function RtaPage({
           owners={owners}
           options={options}
           change={change}
-          targets={targets}
+          library={library}
+          ideal={openIdeal}
+          wishes={() => openEvent("team")}
           save={saveTarget}
         />
       ) : !members.length ? (
@@ -224,8 +331,12 @@ export function RtaPage({
                     <div>
                       <b>{display(x, aliases)}</b>
                       <small>
-                        {x.arena.runes.filter(Boolean).length}/6 · #
-                        {x.id.slice(-6)}
+                        {ideal
+                          ? books[x.id] || legacy[x.id] || x.leo
+                            ? libraries[x.id].items.length + " 套"
+                            : "未设目标"
+                          : x.arena.runes.filter(Boolean).length + "/6"}{" "}
+                        · #{x.id.slice(-6)}
                       </small>
                     </div>
                     {x.favorite && (
@@ -250,25 +361,61 @@ export function RtaPage({
             {u ? (
               <section className="rta-work">
                 <UnitTitle u={u} aliases={aliases} save={save} />
-                <div className="rta-line my-3">
-                  <div className="rta-switch">
-                    <button
-                      aria-pressed={!planning}
-                      onClick={() => view(false)}
-                    >
-                      当前面板
+                {!ideal && (
+                  <div className="rta-line my-3">
+                    <div className="rta-switch">
+                      <button
+                        aria-pressed={!planning}
+                        onClick={() => view(false)}
+                      >
+                        当前面板
+                      </button>
+                      <button
+                        aria-pressed={planning}
+                        onClick={() => view(true)}
+                      >
+                        试配符文
+                      </button>
+                    </div>
+                    <button className="rta-link" onClick={() => openIdeal(u)}>
+                      编辑理想面板与权重 →
                     </button>
-                    <button aria-pressed={planning} onClick={() => view(true)}>
-                      试配符文
+                    <button
+                      className="rta-link ml-auto"
+                      onClick={() => openEvent("solo")}
+                    >
+                      活动自选
                     </button>
                   </div>
-                </div>
-                {planning ? (
+                )}
+                {(planning || ideal) && (
+                  <Presets key={u.id} u={u} control={library(u)} />
+                )}
+                {ideal ? (
+                  <Ideal
+                    key={u.id}
+                    account={account}
+                    u={u}
+                    r={r}
+                    t={current(libraries[u.id]).target}
+                    save={saveTarget}
+                    o={options}
+                    change={change}
+                    preview={() => {
+                      view(true);
+                      switchTo("units");
+                    }}
+                    wishes={() => openEvent("solo")}
+                    team={() => switchTo("team")}
+                    owners={owners}
+                    byId={byId}
+                  />
+                ) : planning ? (
                   <Planner
                     actions={actions}
                     key={u.id}
                     u={u}
-                    t={targets[u.id] ?? suggested(u)}
+                    t={current(libraries[u.id]).target}
                     account={account}
                     r={r}
                     byId={byId}
@@ -278,7 +425,22 @@ export function RtaPage({
                     change={change}
                   />
                 ) : (
-                  <Current key={u.id} u={u} r={r} byId={byId} owners={owners} />
+                  <>
+                    <SkillLab
+                      key={u.id}
+                      u={u}
+                      account={account}
+                      r={r}
+                      byId={byId}
+                    />
+                    <Current
+                      key={u.id}
+                      u={u}
+                      r={r}
+                      byId={byId}
+                      owners={owners}
+                    />
+                  </>
                 )}
               </section>
             ) : (

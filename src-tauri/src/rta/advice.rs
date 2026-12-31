@@ -96,12 +96,16 @@ pub(super) fn calc(goal: &Goal, c: &Candidate, runes: &[&Gear; 6]) -> Option<Can
         return None;
     }
     let stats = bonus.stats(&goal.base, &active);
+    if goal.zero && stats[3] != goal.base[3] {
+        return None;
+    }
     let (score, loss) = goal.evaluate(stats, &active);
     Some(Candidate {
         stats,
         active,
         score,
         loss,
+        distance: goal.distance(stats),
         ..*c
     })
 }
@@ -122,7 +126,7 @@ pub(super) struct Bounds {
 }
 impl Bounds {
     pub fn gaps(&self, goal: &Goal, c: &Candidate) -> [i32; 2] {
-        let gap = goal.request.spacing;
+        let gap = goal.spacing;
         if gap == 0 {
             return [0, 0];
         }
@@ -132,12 +136,12 @@ impl Bounds {
             self.next.map_or(0, |n| (n + gap - speed).max(0)),
         ]
     }
-    fn current(goals: &[Goal], team: &Team, i: usize) -> Self {
+    pub(super) fn current(goals: &[Goal], team: &Team, i: usize) -> Self {
         let picks = &team.assignment.picks;
         let speed = |j: usize| picks[j].as_ref().map(|c| timing::combat(&goals[j], c));
         Self {
-            previous: (0..i).rev().find_map(speed),
-            next: (i + 1..goals.len()).find_map(speed),
+            previous: goals[i].earlier(i).find_map(speed),
+            next: goals[i].later(i).find_map(speed),
         }
     }
 }
@@ -153,11 +157,11 @@ fn trials(goals: &[Goal], team: &Team, reserved: &mut HashSet<String>, out: &mut
         let bounds = Bounds::current(goals, team, i);
         let before = bounds.gaps(goal, &c);
         let gap: i32 = before.iter().sum();
-        if c.loss == 0. && gap == 0 {
+        if c.loss == 0. && c.distance == 0. && gap == 0 {
             continue;
         }
         let mut best = BTreeMap::<usize, (f64, Need)>::new();
-        let wanted = goal.missing(c.stats);
+        let wanted = goal.wanted(c.stats);
         for g in &goal.data.profile.items {
             if g.level >= 15
                 || g.kind != "符文"
@@ -204,13 +208,18 @@ fn trials(goals: &[Goal], team: &Team, reserved: &mut HashSet<String>, out: &mut
                 {
                     continue;
                 }
-                let gain = c.loss - next.loss + f64::from(gap - after_gap) / 6.;
-                if gain <= 0. || (hit.is_some() && next.loss > 0. && after_gap >= gap && gain < 0.8)
+                let gain = c.loss - next.loss + c.distance - next.distance
+                    + f64::from(gap - after_gap) / 6.;
+                if gain <= 0.
+                    || (hit.is_some()
+                        && (next.loss > 0. || next.distance > 0.)
+                        && after_gap >= gap
+                        && gain < 0.8)
                 {
                     continue;
                 }
                 let key = (0..8)
-                    .find(|k| wanted[*k] > goal.missing(next.stats)[*k])
+                    .find(|k| wanted[*k] > goal.wanted(next.stats)[*k])
                     .unwrap_or(3);
                 let points = gain + if hit.is_none() { 1. } else { 0. } + next.score * 0.001;
                 if best.get(&key).is_none_or(|(p, _)| *p < points) {
@@ -324,7 +333,7 @@ fn purchases(goals: &[Goal], team: &Team, out: &mut Advice) {
                 .picks
                 .iter()
                 .flatten()
-                .map(|c| c.loss)
+                .map(|c| c.loss + c.distance)
                 .sum::<f64>()
         };
         if alt.met == team.met
@@ -390,6 +399,11 @@ pub(super) fn analyze(goals: &[Goal], team: &Team) -> Advice {
     };
     let mut reserved = HashSet::new();
     for (i, goal) in goals.iter().enumerate() {
+        for (slot, art) in goal.artifacts.iter().enumerate() {
+            if let Some(g) = art.filter(|_| goal.target.artifacts[slot].is_some()) {
+                out.needs.push(need(goal, g, false, "方案指定神器"));
+            }
+        }
         if let Some(c) = &team.assignment.picks[i] {
             for &k in &c.ids {
                 let g = goal.gear(k);

@@ -24,6 +24,7 @@ pub(super) struct Candidate {
     pub upgrades: u8,
     pub score: f64,
     pub loss: f64,
+    pub distance: f64,
 }
 #[derive(Clone, Copy)]
 struct Partial {
@@ -90,8 +91,13 @@ impl Goal<'_> {
         for (i, n) in stats.into_iter().enumerate() {
             let v = match i {
                 4 | 6 => n.min(100),
-                7 => n.min(self.target.min[i].max(85)),
+                7 => n.min(self.target.min[i].max(self.target.ideal[i]).max(85)),
                 _ => n,
+            };
+            let v = if self.target.ideal[i] > 0 {
+                v.min(self.target.ideal[i].max(self.base[i]))
+            } else {
+                v
             };
             score += f64::from(v - self.base[i]) / self.scale[i] * self.weights[i];
             loss += f64::from((self.target.min[i] - n).max(0)) / self.scale[i];
@@ -99,7 +105,7 @@ impl Goal<'_> {
         for &s in active {
             if let Some(name) = set(i64::from(s)) {
                 let factor = if s <= 8 { 0.35 } else { 1.15 };
-                score += self.target.role.set_value(name) * factor * f64::from(pieces(s));
+                score += self.set_value(name) * factor * f64::from(pieces(s));
             }
         }
         (score, loss)
@@ -108,7 +114,11 @@ impl Goal<'_> {
         g.level >= self.request.min_level && self.can_use(g)
     }
     pub fn can_use(&self, g: &Gear) -> bool {
-        if !usable(g) || self.data.blocked.contains(&g.id) || !self.target.matches_slot(g) {
+        if !self.speed_allowed(g)
+            || !usable(g)
+            || self.data.blocked.contains(&g.id)
+            || !self.target.matches_slot(g)
+        {
             return false;
         }
         if g.arena_owner.is_none() && g.protected.iter().any(|s| s == "RTA 装备") {
@@ -133,20 +143,23 @@ impl Goal<'_> {
         let (bonus, finish) = self.project(g);
         let stats = bonus.stats(&self.base, &[]);
         let (points, loss) = self.evaluate(stats, &[]);
-        let rank = points + self.target.role.set_value(&g.group);
+        let rank = points + self.set_value(&g.group);
         Some(Part {
             index,
             set,
             bonus,
             rank,
-            focus: stats[self.target.focus],
-            progress: -loss,
+            focus: stats[self.focus],
+            progress: -loss - self.distance(stats),
             finish,
             moved: self.present[g.slot as usize - 1].as_ref() != Some(&g.id),
             borrowed: g.arena_owner.as_ref().is_some_and(|v| v != &self.unit.id),
         })
     }
     pub fn accepts(&self, active: [u8; 3]) -> bool {
+        if self.zero && active.contains(&3) {
+            return false;
+        }
         self.required.iter().enumerate().all(|(i, n)| {
             *n == 0
                 || active.iter().filter(|&&id| id as usize == i).count() as u8 * pieces(i as u8)
@@ -154,9 +167,10 @@ impl Goal<'_> {
         })
     }
     pub fn compare(&self, a: &Candidate, b: &Candidate, mode: usize) -> Ordering {
-        let key = self.target.focus;
+        let key = self.focus;
         a.loss
             .total_cmp(&b.loss)
+            .then_with(|| a.distance.total_cmp(&b.distance))
             .then_with(|| match mode {
                 1 => b.stats[key].cmp(&a.stats[key]),
                 2 => a.changes.cmp(&b.changes).then(a.borrowed.cmp(&b.borrowed)),
@@ -204,7 +218,13 @@ fn shortlist(parts: &mut Vec<Part>, goal: &Goal) {
         }
         counts[k] += 1;
     }
-    if goal.target.min.iter().any(|n| *n > 0) {
+    if goal
+        .target
+        .min
+        .iter()
+        .chain(&goal.target.ideal)
+        .any(|n| *n > 0)
+    {
         parts.sort_unstable_by(|a, b| {
             b.progress
                 .total_cmp(&a.progress)
@@ -273,6 +293,8 @@ pub(super) fn candidates(goal: &Goal, banned: &HashSet<usize>) -> Pool {
         if v.is_empty() {
             let reason = if let Some(id) = &goal.target.locks[i] {
                 format!("固定的 {id} 已缺失、被占用或不满足条件")
+            } else if goal.zero {
+                "没有符合速度 +0 的可用符文，请检查主属性、固有、副属性和借用范围".to_owned()
             } else {
                 "没有可用符文，请检查主属性、最低强化度和借用范围".to_owned()
             };
@@ -309,6 +331,7 @@ pub(super) fn candidates(goal: &Goal, banned: &HashSet<usize>) -> Pool {
             upgrades: 0,
             score: 0.,
             loss: 0.,
+            distance: 0.,
         },
         bonus: goal.fixed,
         sets: Sets::default(),
@@ -324,6 +347,9 @@ pub(super) fn candidates(goal: &Goal, banned: &HashSet<usize>) -> Pool {
             for p in &slots[slot] {
                 let mut state = *node;
                 state.sets.add(p.set);
+                if goal.zero && state.sets.0[3] >= 4 {
+                    continue;
+                }
                 if !possible(&need, &state.sets, &suffix[k + 1], remaining as u8) {
                     continue;
                 }
@@ -339,6 +365,7 @@ pub(super) fn candidates(goal: &Goal, banned: &HashSet<usize>) -> Pool {
                 state.bonus.add(&p.bonus);
                 c.stats = state.bonus.stats(&goal.base, &c.active);
                 (c.score, c.loss) = goal.evaluate(c.stats, &c.active);
+                c.distance = goal.distance(c.stats);
                 if remaining == 0 {
                     choices.push(*c)
                 } else {

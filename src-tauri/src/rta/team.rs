@@ -27,6 +27,8 @@ pub struct Team {
     pub complete: usize,
     pub met: usize,
     pub spacing_loss: i32,
+    pub leo_team: bool,
+    pub speeds: Vec<Option<timing::Speed>>,
     pub turns: Vec<Turn>,
     pub contests: Vec<Contest>,
     pub gaps: Vec<Gap>,
@@ -35,7 +37,7 @@ pub struct Team {
     pub(super) assignment: Assignment,
 }
 
-fn pins(goals: &[Goal], index: usize) -> HashSet<usize> {
+pub(super) fn pins(goals: &[Goal], index: usize) -> HashSet<usize> {
     let mut ids = HashSet::new();
     for (i, g) in goals.iter().enumerate() {
         if i != index {
@@ -81,9 +83,10 @@ pub(super) struct Assignment {
     met: usize,
     complete: usize,
     mask: u8,
-    last: i32,
+    speeds: [i32; MAX],
     spacing_loss: i32,
     loss: f64,
+    distance: f64,
     score: f64,
     changes: usize,
 }
@@ -96,12 +99,21 @@ impl Assignment {
             .any(|p| p.ids.iter().zip(&c.ids).any(|(x, y)| x == y))
     }
     fn add(mut self, i: usize, goal: &Goal, c: &Candidate) -> Self {
-        let speed = timing::combat(goal, c);
-        let spacing = goal.request.spacing;
-        if spacing > 0 && self.last > 0 {
-            self.spacing_loss += (speed + spacing - self.last).max(0);
+        self.speeds[i] = timing::combat(goal, c);
+        if goal.spacing > 0 {
+            self.spacing_loss = 0;
+            let mut prev = 0;
+            for &j in &goal.order {
+                let speed = self.speeds[j];
+                if speed == 0 {
+                    continue;
+                }
+                if prev > 0 {
+                    self.spacing_loss += (speed + goal.spacing - prev).max(0);
+                }
+                prev = speed;
+            }
         }
-        self.last = speed;
         self.picks[i] = Some(*c);
         self.complete += 1;
         if c.loss == 0. {
@@ -109,6 +121,7 @@ impl Assignment {
             self.mask |= 1 << (MAX - 1 - i)
         }
         self.loss += c.loss;
+        self.distance += c.distance;
         self.score += c.score;
         self.changes += c.changes as usize;
         self
@@ -121,6 +134,7 @@ impl Assignment {
             .then(other.mask.cmp(&self.mask))
             .then(self.spacing_loss.cmp(&other.spacing_loss))
             .then_with(|| self.loss.total_cmp(&other.loss))
+            .then_with(|| self.distance.total_cmp(&other.distance))
             .then_with(|| other.score.total_cmp(&self.score))
             .then(self.changes.cmp(&other.changes))
             .then_with(|| {
@@ -152,7 +166,7 @@ fn alternatives(goal: &Goal, pool: &Pool) -> Vec<Candidate> {
     let mut speeds = HashSet::new();
     for (i, &c) in ranked.iter().enumerate() {
         let novel = c.ids.iter().any(|k| !used.contains(k));
-        let speed = goal.request.spacing != 0 && speeds.insert(timing::combat(goal, c) / 3);
+        let speed = goal.spacing != 0 && speeds.insert(timing::combat(goal, c) / 3);
         if i < 32 || novel || speed {
             out.push(*c);
             used.extend(c.ids);
@@ -219,7 +233,10 @@ fn reserve_order(
             .filter(|c| !c.ids.iter().any(|k| used.contains(k)))
             .min_by(|a, b| goal.compare(a, b, 0))
             .copied();
-        if pool.trimmed && !used.is_empty() && best.as_ref().is_none_or(|c| c.loss > 0.) {
+        if pool.trimmed
+            && !used.is_empty()
+            && best.as_ref().is_none_or(|c| c.loss > 0. || c.distance > 0.)
+        {
             let mut blocked = pins(goals, i);
             blocked.extend(&used);
             let alt = search::candidates(goal, &blocked);
@@ -295,7 +312,9 @@ fn refine(
                 && (winner.spacing_loss > 0
                     || winner.picks[i].is_none_or(|pick| {
                         full.is_some_and(|ideal| {
-                            pick.score + 0.1 < ideal.score || pick.loss > ideal.loss
+                            pick.score + 0.1 < ideal.score
+                                || pick.loss > ideal.loss
+                                || pick.distance > ideal.distance
                         })
                     }))
             {
@@ -342,7 +361,7 @@ pub(super) fn assign(goals: &[Goal], pools: &[Pool]) -> Team {
             .map(|(g, p)| alternatives(g, p))
             .collect();
         winner = beam(goals, &options, &mut compared);
-        if winner.met < goals.len() || winner.spacing_loss > 0 {
+        if winner.met < goals.len() || winner.spacing_loss > 0 || winner.distance > 0. {
             let mut order = (0..goals.len()).collect::<Vec<_>>();
             let mut tried = HashSet::new();
             for attempt in 0..3 {
@@ -392,7 +411,8 @@ pub(super) fn assign(goals: &[Goal], pools: &[Pool]) -> Team {
                 .position(|v| v.is_some_and(|p| p.ids.contains(&k))),
         })
         .collect();
-    let turns = timing::opening(goals, &winner.picks);
+    let speeds = timing::speeds(goals, &winner.picks);
+    let turns = timing::opening(goals, &speeds);
     let builds = goals
         .iter()
         .zip(&winner.picks)
@@ -404,6 +424,8 @@ pub(super) fn assign(goals: &[Goal], pools: &[Pool]) -> Team {
         met: winner.met,
         complete: winner.complete,
         spacing_loss: winner.spacing_loss,
+        leo_team: goals[0].order.len() != goals.len(),
+        speeds,
         turns,
         contests,
         gaps,

@@ -1,8 +1,10 @@
 import { useState } from "react";
-export function useLocal<T>(key: string, initial: T) {
+export function useLocal<T>(key: string, initial: T, session = false) {
   const [state, set] = useState<T>(() => {
     try {
-      const v = JSON.parse(localStorage.getItem(key) ?? "null");
+      const v = JSON.parse(
+        (session ? sessionStorage : localStorage).getItem(key) ?? "null",
+      );
       if (
         v != null &&
         typeof v === typeof initial &&
@@ -19,7 +21,10 @@ export function useLocal<T>(key: string, initial: T) {
     (value: T) => {
       set(value);
       try {
-        localStorage.setItem(key, JSON.stringify(value));
+        (session ? sessionStorage : localStorage).setItem(
+          key,
+          JSON.stringify(value),
+        );
       } catch {
         /* Session only. */
       }

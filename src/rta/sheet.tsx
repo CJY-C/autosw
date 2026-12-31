@@ -7,11 +7,13 @@ export function Sheet({
   baseline,
   compare = -1,
   need,
+  zero = false,
 }: {
   rows: [string, Panel | null][];
   baseline?: Panel | null;
   compare?: number;
   need?: number[];
+  zero?: boolean;
 }) {
   return (
     <div className="rta-stats">
@@ -57,7 +59,17 @@ export function Sheet({
                 return (
                   <td
                     key={i}
-                    className={d > 0 ? "better" : d < 0 ? "worse" : ""}
+                    className={
+                      zero && i === 3
+                        ? d < 0
+                          ? "better"
+                          : ""
+                        : d > 0
+                          ? "better"
+                          : d < 0
+                            ? "worse"
+                            : ""
+                    }
                   >
                     {delta(d)}
                   </td>

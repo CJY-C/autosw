@@ -28,7 +28,7 @@ impl Bonus {
         }
         b
     }
-    fn add_line(&mut self, code: i64, raw: f64) {
+    pub(super) fn add_line(&mut self, code: i64, raw: f64) {
         if !(0.0..=100_000.0).contains(&raw) {
             return;
         }

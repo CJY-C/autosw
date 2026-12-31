@@ -174,7 +174,10 @@ fn stat_gap(
     let mut picks = vec![];
     for (i, &k) in c.ids.iter().enumerate() {
         let r = goal.gear(k);
-        if goal.target.locks[i].is_some() || r.main == code || matches!((i, code), (0, 6) | (2, 4))
+        if (goal.zero && stat == 3)
+            || goal.target.locks[i].is_some()
+            || r.main == code
+            || matches!((i, code), (0, 6) | (2, 4))
         {
             continue;
         }
@@ -240,18 +243,24 @@ pub(super) fn find(goals: &[Goal], chosen: &Assignment) -> Vec<Gap> {
         for (stat, n) in g.missing(c.stats).into_iter().enumerate() {
             if n > 0 {
                 out.push(stat_gap(i, g, c, stat, n, "stat", &busy))
+            } else if g.target.ideal[stat] > c.stats[stat] {
+                out.push(stat_gap(
+                    i,
+                    g,
+                    c,
+                    stat,
+                    g.target.ideal[stat] - c.stats[stat],
+                    "ideal",
+                    &busy,
+                ))
             }
         }
-        if g.request.spacing > 0 {
-            if let Some((j, next)) = chosen
-                .picks
-                .iter()
-                .enumerate()
-                .skip(i + 1)
-                .find_map(|(j, p)| p.as_ref().map(|n| (j, n)))
+        if g.spacing > 0 {
+            if let Some((j, next)) = g
+                .later(i)
+                .find_map(|j| chosen.picks[j].as_ref().map(|n| (j, n)))
             {
-                let short =
-                    timing::combat(&goals[j], next) + g.request.spacing - timing::combat(g, c);
+                let short = timing::combat(&goals[j], next) + g.spacing - timing::combat(g, c);
                 if short > 0 {
                     out.push(stat_gap(i, g, c, 3, short, "order", &busy))
                 }

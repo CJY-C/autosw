@@ -1,9 +1,13 @@
+import { SkillLab } from "./skills";
+import { useLocal } from "./useLocal";
 import { useState } from "react";
 import { Lock, Unlock } from "lucide-react";
 import { Config, Report, Row, roleNames } from "../types";
 import { Conditions, Pins, RangeOptions } from "./conditions";
 import {
   Build,
+  initialTiming,
+  timingFor,
   Member,
   Options,
   pin,
@@ -11,6 +15,8 @@ import {
   projected,
   source,
   statNames,
+  speedFor,
+  statsText,
   Target,
   Panel,
 } from "./model";
@@ -49,6 +55,9 @@ export function BuildInfo({ build: b }: { build: Build }) {
           适配 {b.score.toFixed(1)}
         </span>
       </div>
+      {statsText(b.ideal_missing) && (
+        <small>距理想面板还差 {statsText(b.ideal_missing)}</small>
+      )}
       {b.missing.some(Boolean) && (
         <p className="rta-warn">
           最接近的方案仍差{" "}
@@ -143,7 +152,13 @@ export function Planner({
   change: (v: Options) => void;
 }) {
   const [mode, choose] = useState(0);
-  const request = { ...o, members: [t], variant: mode };
+  const [timing] = useLocal("autosw.rta.timing.v1." + account, initialTiming);
+  const request = {
+    ...o,
+    ...timingFor([t.id], timing),
+    members: [t],
+    variant: mode,
+  };
   const { pending, error, plan, previous } = usePlan(
     account,
     r.review.revision,
@@ -158,8 +173,13 @@ export function Planner({
       <details className="rta-fold" open>
         <summary>
           {roleNames[t.role]} · {t.sets.join(" + ") || "不限套装"} ·{" "}
-          {t.min[3] ? "速度 ≥ " + t.min[3] : "面板条件"}
+          {speedFor(u, t) === "zero"
+            ? "速度 +0"
+            : t.min[3]
+              ? "速度 ≥ " + t.min[3]
+              : "面板条件"}
         </summary>
+        {statsText(t.ideal) && <small>理想 · {statsText(t.ideal)}</small>}
         <Conditions u={u} t={t} save={save} c={r.config} />
         <RangeOptions options={o} change={change} />
       </details>
@@ -198,6 +218,7 @@ export function Planner({
             )}
           </div>
           <Sheet
+            zero={speedFor(u, t) === "zero"}
             rows={[
               ["当前", u.arena.panel],
               ...p.choices.map((x, i): [string, Panel] => [modes[i], x.panel]),
@@ -218,11 +239,23 @@ export function Planner({
             c={r.config}
           />
           <small className="mt-3">
-            绿色为要更换的号位。点锁可固定建议中的具体符文。已装备的神器、遗物维持原样，普通装备可用于
+            绿色为要更换的号位。点锁可固定建议中的具体符文。神器按本方案选择计算，遗物维持原样。普通装备可用于
             RTA。本地标记及冲突符文不参与。预览不会改变游戏或出售建议。
           </small>
         </>
       )}
+      <SkillLab
+        key={u.id}
+        u={u}
+        t={t}
+        save={save}
+        build={b}
+        account={account}
+        r={r}
+        byId={byId}
+        borrow={o.borrow}
+        timing={timing}
+      />
       {plan && (
         <Adopt
           r={r}

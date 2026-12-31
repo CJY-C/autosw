@@ -1,3 +1,6 @@
+import { SkillLab } from "./skills";
+import { Presets, LibraryControl } from "./library";
+import { Pace } from "./pace";
 import { useState } from "react";
 import { ArrowUp, ArrowDown, X, Plus } from "lucide-react";
 import { Button } from "../button";
@@ -11,7 +14,12 @@ import {
   Options,
   moveMember,
   findUnits,
-  suggested,
+  current,
+  initialTiming,
+  timingFor,
+  orderFor,
+  speedFor,
+  labelTarget,
   initialSquad,
 } from "./model";
 import { Conditions, Pins, RangeOptions } from "./conditions";
@@ -30,7 +38,9 @@ export function TeamPage({
   aliases,
   byId,
   owners,
-  targets,
+  library,
+  ideal,
+  wishes,
   save,
   options,
   change,
@@ -39,7 +49,9 @@ export function TeamPage({
   account: string;
   r: Report;
   aliases: Aliases;
-  targets: Record<string, Target>;
+  library: (u: Member) => LibraryControl;
+  ideal: (u: Member) => void;
+  wishes: () => void;
   save: (t: Target) => void;
   options: Options;
   change: (o: Options) => void;
@@ -51,7 +63,7 @@ export function TeamPage({
   );
   const [timing, setTiming] = useLocal<Timing>(
     "autosw.rta.timing.v1." + account,
-    { leader: 0, tower: 15, spacing: 0 },
+    initialTiming,
   );
   const [query, search] = useState("");
   const [selected, select] = useState("");
@@ -60,11 +72,18 @@ export function TeamPage({
     .filter((u): u is Member => !!u);
   const keys = squad.map((u) => u.id);
   const names = squad.map((u) => display(u, aliases));
-  const list = squad.map((u) => targets[u.id] ?? suggested(u));
+  const list = squad.map((u) => current(library(u).lib).target);
   const idx = Math.max(0, keys.indexOf(selected));
   const active = squad[idx],
     t = list[idx];
-  const request = active ? { ...options, ...timing, members: list } : null;
+  const request = active
+    ? { ...options, ...timingFor(keys, timing), members: list }
+    : null;
+  function move(i: number, step: 1 | -1) {
+    // Preserve the turn order when allocation priority changes.
+    setTiming({ ...timing, order: orderFor(keys, timing.order) });
+    setIds(moveMember(keys, i, step));
+  }
   const { pending, error, plan } = usePlan(
     account,
     r.review.revision,
@@ -72,15 +91,22 @@ export function TeamPage({
     r.marks,
   );
   const b = plan?.team.builds[idx];
-  const matches = findUnits(all, aliases, query, "全部").filter(
-    (u) => !keys.includes(u.id) && u.base && u.style !== 5,
-  );
+  const matches = findUnits(
+    all,
+    aliases,
+    query,
+    "全部",
+    r.roster.catalog,
+  ).filter((u) => !keys.includes(u.id) && u.base && u.style !== 5);
   return (
     <div className="squad">
       <section className="squad-settings">
         <div className="rta-line">
           <h2>核心队伍</h2>
-          <small>按优先级排序 · {keys.length} / 6</small>
+          <button className="rta-link" onClick={wishes}>
+            活动自选
+          </button>
+          <small>按分配优先级 · {keys.length} / 6</small>
           <button
             className="rta-link ml-auto"
             onClick={() => {
@@ -109,21 +135,21 @@ export function TeamPage({
                 <span>{i + 1}</span>
                 <b>{names[i]}</b>
                 <small>
-                  {roleNames[list[i].role]} · #{u.id.slice(-6)}
+                  {labelTarget(list[i])} · #{u.id.slice(-6)}
                 </small>
               </button>
               <div className="rta-line">
                 <button
                   disabled={!i}
                   title="提高优先级"
-                  onClick={() => setIds(moveMember(keys, i, -1))}
+                  onClick={() => move(i, -1)}
                 >
                   <ArrowUp />
                 </button>
                 <button
                   disabled={i === keys.length - 1}
                   title="降低优先级"
-                  onClick={() => setIds(moveMember(keys, i, 1))}
+                  onClick={() => move(i, 1)}
                 >
                   <ArrowDown />
                 </button>
@@ -173,8 +199,16 @@ export function TeamPage({
               <summary>
                 调整 {names[idx]} · {roleNames[t.role]} ·{" "}
                 {t.sets.join(" + ") || "不限套装"}
-                {t.min[3] ? " · 速度 ≥ " + t.min[3] : ""}
+                {speedFor(active, t) === "zero"
+                  ? " · 速度 +0"
+                  : t.min[3]
+                    ? " · 速度 ≥ " + t.min[3]
+                    : ""}
               </summary>
+              <Presets key={active.id} u={active} control={library(active)} />
+              <button className="rta-link" onClick={() => ideal(active)}>
+                编辑理想面板与权重 →
+              </button>
               <Conditions c={r.config} u={active} t={t} save={save} />
               <Pins u={active} t={t} save={save} byId={byId} />
               <label>
@@ -202,31 +236,13 @@ export function TeamPage({
                 角色、面板目标与固定符文和单人试配共用。固定同一枚会提示冲突。
               </small>
             </details>
-            <div className="rta-line speed-controls">
-              {(["leader", "tower", "spacing"] as const).map((key, i) => (
-                <label key={key}>
-                  {["速度队长 %", "建筑速度 %", "依次领先"][i]}{" "}
-                  <input
-                    aria-label={["速度队长", "建筑速度", "依次领先"][i]}
-                    type="number"
-                    value={timing[key] || ""}
-                    min={0}
-                    max={key === "tower" ? 15 : 100}
-                    placeholder="0"
-                    onChange={(e) =>
-                      setTiming({
-                        ...timing,
-                        [key]: Math.min(
-                          key === "tower" ? 15 : 100,
-                          Math.max(0, Math.floor(+e.target.value)),
-                        ),
-                      })
-                    }
-                  />
-                </label>
-              ))}
-              <small>领先填 0 不限顺序，填 1 表示前一位至少快 1 战速。</small>
-            </div>
+            <Pace
+              squad={squad}
+              names={names}
+              roster={r.roster}
+              timing={timing}
+              change={setTiming}
+            />
             <RangeOptions options={options} change={change} />
           </>
         )}
@@ -273,6 +289,7 @@ export function TeamPage({
                     ]}
                     baseline={active.arena.panel}
                     need={t.min}
+                    zero={speedFor(active, t) === "zero"}
                     compare={1}
                   />
                   <BuildInfo build={b} />
@@ -288,6 +305,26 @@ export function TeamPage({
                   />
                 </>
               )}
+              <SkillLab
+                u={active}
+                t={t}
+                save={save}
+                build={b}
+                account={account}
+                r={r}
+                byId={byId}
+                borrow={options.borrow}
+                timing={timing}
+                cap={
+                  plan.team.leo_team
+                    ? Math.min(
+                        ...plan.team.speeds
+                          .filter((s) => s?.leo)
+                          .map((s) => s!.combat),
+                      )
+                    : undefined
+                }
+              />
               {request && (
                 <Adopt
                   r={r}
@@ -299,7 +336,7 @@ export function TeamPage({
                 />
               )}
               <small className="mt-3">
-                按单人候选和备选方案联合搜索，可能有更优解。点击队员查看六件装备或固定其中一枚。预览保持已穿神器与遗物，不会写入游戏。
+                按单人候选和备选方案联合搜索，可能有更优解。点击队员查看六件装备或固定其中一枚。神器按各方案选择计算，遗物维持原样。预览不会写入游戏。
               </small>
             </>
           )}

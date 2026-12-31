@@ -5,6 +5,7 @@ src-tauri/gen/
 *.sqlite*
 *.json
 !package*.json
+!data/catalog.json
 !tsconfig.json
 !src-tauri/tauri.conf.json
 !src-tauri/capabilities/*.json
@@ -14,3 +15,4 @@ captures/
 !examples/batch-result.json
 !examples/batch-finished.json
 !examples/rta-demo.json
+!examples/leo-demo.json

@@ -35,3 +35,4 @@ jobs:
             examples/batch-result.json
             examples/batch-finished.json
             examples/rta-demo.json
+            examples/leo-demo.json

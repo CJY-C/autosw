@@ -11,7 +11,10 @@ import {
   pin,
   statNames,
   Stats,
-  suggested,
+  speedFor,
+  withSpeed,
+  fromPanel,
+  SpeedMode,
   Target,
 } from "./model";
 
@@ -20,14 +23,21 @@ export function Conditions({
   t,
   save,
   c,
+  compact = false,
 }: {
   u: Member;
   t: Target;
   save: (t: Target) => void;
   c: Config;
+  compact?: boolean;
 }) {
   const left = capacity(t.sets);
-  const sets = groups.filter((name) => name !== "无形" && pieces(name) <= left);
+  const speed = speedFor(u, t);
+  const zero = speed === "zero";
+  const sets = groups.filter(
+    (name) =>
+      name !== "无形" && pieces(name) <= left && (!zero || name !== "迅速"),
+  );
   function patch(fields: Partial<Target>) {
     save({ ...t, ...fields });
   }
@@ -37,7 +47,9 @@ export function Conditions({
         <select
           aria-label="配装角色"
           value={t.role}
-          onChange={(e) => patch({ role: e.target.value as Target["role"] })}
+          onChange={(e) =>
+            patch({ role: e.target.value as Target["role"], weights: null })
+          }
         >
           {roles.map((key) => (
             <option value={key} key={key}>
@@ -70,9 +82,17 @@ export function Conditions({
             ))}
           </select>
         )}
-        <button className="rta-link ml-auto" onClick={() => save(suggested(u))}>
-          重置
-        </button>
+        <select
+          className="ml-auto"
+          aria-label="速度策略"
+          value={t.speed ?? "auto"}
+          onChange={(e) => save(withSpeed(u, t, e.target.value as SpeedMode))}
+        >
+          <option value="auto">自动 · {u.leo ? "速度 +0" : "常规配速"}</option>
+          <option value="zero">严格速度 +0</option>
+          <option value="floor">速度只追目标</option>
+          <option value="normal">常规配速</option>
+        </select>
       </div>
       <div className="rta-line mt-2">
         {mainOptions.map((options, i) => (
@@ -87,11 +107,13 @@ export function Conditions({
             }}
           >
             <option value={0}>{i * 2 + 2} 号不限</option>
-            {options.map((code) => (
-              <option value={code} key={code}>
-                {i * 2 + 2} · {label(c, code)}
-              </option>
-            ))}
+            {options
+              .filter((code) => !(code === 8 && zero && t.main[i] !== 8))
+              .map((code) => (
+                <option value={code} key={code}>
+                  {i * 2 + 2} · {label(c, code)}
+                </option>
+              ))}
           </select>
         ))}
         <select
@@ -100,58 +122,73 @@ export function Conditions({
           onChange={(e) => patch({ focus: +e.target.value })}
         >
           {statNames.map((name, i) => (
-            <option value={i} key={i}>
+            <option value={i} key={i} disabled={speed !== "normal" && i === 3}>
               优先{name}
             </option>
           ))}
         </select>
       </div>
-      <div className="rta-line mt-3">
-        <b>最低面板</b>
-        <button
-          className="rta-link"
-          disabled={!u.arena.panel}
-          onClick={() => {
-            if (u.arena.panel)
-              patch({
-                min: u.arena.panel.stats.map((v, i) =>
-                  Math.min(v, caps[i]),
-                ) as Stats,
-              });
-          }}
-        >
-          套用当前
-        </button>
-        <button
-          className="rta-link"
-          onClick={() => patch({ min: [0, 0, 0, 0, 0, 0, 0, 0] })}
-        >
-          清空
-        </button>
-      </div>
-      <div className="min-stats">
-        {statNames.map((name, i) => (
-          <label key={name}>
-            {name}
-            <input
-              aria-label={"最低" + name}
-              type="number"
-              placeholder="—"
-              min={0}
-              max={caps[i]}
-              value={t.min[i] || ""}
-              onChange={(e) => {
-                const min = [...t.min] as Stats;
-                min[i] = Math.max(
-                  0,
-                  Math.min(caps[i], Math.floor(Number(e.target.value) || 0)),
-                );
-                patch({ min });
+      <small className="mt-2">
+        {u.leo ? "识别到风龙骑限速被动。" : "通用角色按当前套装与类型初选。"}
+        {zero
+          ? "严格零速，主属性、固有、副属性均不可带速，排除成套迅速。"
+          : speed === "floor"
+            ? "速度满足目标后不再加分。"
+            : "速度按本方案权重计分。"}
+        {t.weights && " 当前使用自定义权重。"}
+      </small>
+      {!compact && (
+        <>
+          <div className="rta-line mt-3">
+            <b>最低面板</b>
+            <button
+              className="rta-link"
+              disabled={!u.arena.panel}
+              onClick={() => {
+                if (u.arena.panel)
+                  patch({
+                    min: fromPanel(u, t, u.arena.panel),
+                  });
               }}
-            />
-          </label>
-        ))}
-      </div>
+            >
+              套用当前
+            </button>
+            <button
+              className="rta-link"
+              onClick={() => patch({ min: [0, 0, 0, 0, 0, 0, 0, 0] })}
+            >
+              清空
+            </button>
+          </div>
+          <div className="min-stats">
+            {statNames.map((name, i) => (
+              <label key={name}>
+                {name}
+                <input
+                  aria-label={"最低" + name}
+                  disabled={zero && i === 3 && !t.min[i]}
+                  type="number"
+                  placeholder="—"
+                  min={0}
+                  max={caps[i]}
+                  value={t.min[i] || ""}
+                  onChange={(e) => {
+                    const min = [...t.min] as Stats;
+                    min[i] = Math.max(
+                      0,
+                      Math.min(
+                        caps[i],
+                        Math.floor(Number(e.target.value) || 0),
+                      ),
+                    );
+                    patch({ min });
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

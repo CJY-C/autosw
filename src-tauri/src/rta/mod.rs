@@ -1,11 +1,13 @@
 //! Offline SWEX import and RTA planning. Storage uses instance IDs throughout:
 //! two copies of the same monster must never share a slot or user preference.
 mod advice;
+mod catalog;
 mod craft;
 mod materials;
 mod tracking;
 pub(crate) use advice::Offer;
 pub use advice::{Advice, Need};
+pub use timing::Tower;
 pub use tracking::{Tracked, Tracking};
 mod gaps;
 mod names;
@@ -14,14 +16,16 @@ mod plan;
 mod search;
 mod team;
 mod timing;
+mod wishes;
 use crate::gear::{id, int, Gear};
 pub(crate) use craft::Consumption;
 pub use craft::Craft;
 pub use panel::{Equipped, Panel, Stats};
-pub use plan::{Build, Plan, Request, Snapshot, Target};
+pub use plan::{Build, Plan, Request, Snapshot, SpeedMode, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+pub use wishes::{WishList, WishRequest};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 pub struct Unit {
@@ -45,6 +49,7 @@ pub struct Roster {
     pub units: Vec<Unit>,
     pub crafts: Vec<Craft>,
     pub mana: Option<i64>,
+    pub speed_tower: Option<Tower>,
     pub runes_known: bool,
     pub artifacts_known: bool,
     pub crafts_known: bool,
@@ -58,15 +63,25 @@ pub struct Roster {
 pub struct Member {
     #[serde(flatten)]
     pub unit: Unit,
+    pub leo: bool,
     pub normal: Equipped,
     pub arena: Equipped,
 }
 #[derive(Serialize)]
 pub struct View {
+    pub catalog: std::collections::BTreeMap<i64, catalog::Entry>,
+    pub role_weights: std::collections::BTreeMap<crate::score::Role, [f64; 8]>,
     pub members: Vec<Member>,
     pub upgrade_cost: [u64; 16],
     #[serde(flatten)]
     pub info: Roster,
+}
+impl Unit {
+    // Unawakened and awakened Wind Dragon Knight. Names and local aliases
+    // are editable and cannot identify the passive.
+    pub fn is_leo(&self) -> bool {
+        matches!(self.master, 16603 | 16613)
+    }
 }
 impl Roster {
     pub(crate) fn view(mut self, items: &[Gear]) -> View {
@@ -90,6 +105,7 @@ impl Roster {
         for unit in std::mem::take(&mut self.units) {
             let key = unit.id.as_str();
             members.push(Member {
+                leo: unit.is_leo(),
                 normal: panel::equipped(
                     &unit,
                     normal.get(key).map(Vec::as_slice).unwrap_or_default(),
@@ -110,6 +126,11 @@ impl Roster {
             ))
         });
         View {
+            catalog: catalog::read(&members),
+            role_weights: crate::score::ROLES
+                .into_iter()
+                .map(|r| (r, gaps::CODES.map(|c| r.weight(c))))
+                .collect(),
             upgrade_cost: advice::MANA,
             members,
             info: self,
@@ -161,7 +182,10 @@ fn base(u: &Value) -> Option<Stats> {
 }
 
 pub(crate) fn read(data: &Value, items: &[Gear]) -> Roster {
-    let mut out = Roster::default();
+    let mut out = Roster {
+        speed_tower: timing::tower(data),
+        ..Default::default()
+    };
     let fav = favorite_ids(data);
     let units = data["unit_list"].as_array().unwrap();
     let mut seen = HashSet::new();

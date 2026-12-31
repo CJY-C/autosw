@@ -8,7 +8,11 @@ import {
   Tracked,
   statNames,
   delta,
+  statsText,
+  labelTarget,
+  speedFor,
 } from "./model";
+import { TowerNote } from "./pace";
 import type { Lookups } from "./planner";
 
 type Props = Lookups & {
@@ -19,7 +23,13 @@ type Props = Lookups & {
 };
 const money = (n: number | null) => (n == null ? "未知" : n.toLocaleString());
 const rune = (g?: Row) =>
-  g ? title(g) + " +" + g.level + " · #" + g.id.split("-")[1] : "记录缺失";
+  g
+    ? (g.kind === "神器" ? g.group + "神器" : title(g)) +
+      " +" +
+      g.level +
+      " · #" +
+      g.id.split("-")[1]
+    : "记录缺失";
 export function Resources({
   r,
   advice: a,
@@ -109,7 +119,7 @@ export function Resources({
                       : "成品"}
                 </b>
                 {n.mana > 0 && <small>{money(n.mana)} 蓝水</small>}
-                {actions && active && (
+                {actions && active && g?.kind !== "神器" && (
                   <button
                     title="移出目标候选，恢复单枚去留规则"
                     className="rta-link"
@@ -299,13 +309,18 @@ export function Following({
       <p>
         每次收到整仓或强化结果都会重算。停用后恢复单枚规则，已装备、回购与其他保护继续有效。
       </p>
+      <small>
+        {q.arena ? "普通竞技场节奏" : "RTA"} ·{" "}
+        <TowerNote timing={q} roster={r.roster} /> · 队长 {q.leader || 0}%{" "}
+        {q.spacing ? " · 依次领先 " + q.spacing : ""}{" "}
+      </small>
       {t.error && (
         <p className="rta-warn">{t.error} · 当前目标暂停，请重新试配。</p>
       )}
       {t.deferred.length > 0 && (
         <p className="rta-warn">
-          上次入选的 {t.deferred.length}{" "}
-          枚符文暂缓出售。补齐资料或号位后自动重算。
+          配装涉及的 {t.deferred.length}{" "}
+          件装备暂缓出售。补齐资料或号位后自动重算。
           <br />
           {t.deferred.join("、")}
         </p>
@@ -313,7 +328,12 @@ export function Following({
       <div className="rta-line my-3">
         {q.members.map((m, i) => (
           <div className="rta-tag" key={m.id}>
-            {i + 1} · {owners.get(m.id) ?? m.id} · {roleNames[m.role]}
+            {i + 1} · {owners.get(m.id) ?? m.id} · {roleNames[m.role]} ·{" "}
+            {labelTarget(m)}
+            {r.roster.members.some(
+              (u) => u.id === m.id && speedFor(u, m) === "zero",
+            ) && " · 速度 +0"}
+            {statsText(m.ideal) && <small>理想 · {statsText(m.ideal)}</small>}
             <small>
               {m.sets.join(" + ") || "不限套装"} ·{" "}
               {m.min

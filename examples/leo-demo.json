@@ -1,0 +1,29 @@
+{
+  "wizard_info": {"wizard_id": 960118, "wizard_name": "零速自选演练", "wizard_mana": 5000000},
+  "runes": [
+    {"rune_id": 1001, "class": 6, "extra": 5, "set_id": 10, "slot_no": 1, "upgrade_curr": 15, "pri_eff": [3, 160], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [4, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1002, "class": 6, "extra": 5, "set_id": 10, "slot_no": 2, "upgrade_curr": 15, "pri_eff": [4, 63], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [6, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1003, "class": 6, "extra": 5, "set_id": 10, "slot_no": 3, "upgrade_curr": 15, "pri_eff": [5, 160], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [6, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1005, "class": 6, "extra": 5, "set_id": 10, "slot_no": 5, "upgrade_curr": 15, "pri_eff": [1, 2448], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [4, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1301, "class": 6, "extra": 5, "set_id": 13, "slot_no": 1, "upgrade_curr": 15, "pri_eff": [3, 160], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [4, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1302, "class": 6, "extra": 5, "set_id": 13, "slot_no": 2, "upgrade_curr": 15, "pri_eff": [4, 63], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [6, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1303, "class": 6, "extra": 5, "set_id": 13, "slot_no": 3, "upgrade_curr": 15, "pri_eff": [5, 160], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [6, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 1305, "class": 6, "extra": 5, "set_id": 13, "slot_no": 5, "upgrade_curr": 15, "pri_eff": [1, 2448], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [4, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 2406, "class": 6, "extra": 5, "set_id": 24, "slot_no": 6, "upgrade_curr": 15, "pri_eff": [2, 63], "prefix_eff": [0, 0], "sec_eff": [[4, 14, 0, 0], [6, 14, 0, 0], [9, 10, 0, 0], [10, 12, 0, 0]]},
+    {"rune_id": 2404, "class": 6, "extra": 5, "set_id": 24, "slot_no": 4, "upgrade_curr": 15, "pri_eff": [10, 80], "prefix_eff": [0, 0], "sec_eff": [[2, 14, 0, 0], [4, 14, 0, 0], [9, 10, 0, 0], [8, 12, 0, 0]]}
+  ],
+  "artifacts": [
+    {"rid": 9101, "type": 1, "attribute": 3, "unit_style": 0, "natural_rank": 5, "level": 15, "pri_effect": [100, 1500], "sec_effects": [[218, 0.5, 1, 0, 0], [219, 7, 1, 0, 0], [220, 7, 1, 0, 0], [221, 70, 1, 0, 0]]},
+    {"rid": 9102, "type": 2, "attribute": 0, "unit_style": 4, "natural_rank": 5, "level": 15, "pri_effect": [101, 100], "sec_effects": [[218, 0.5, 1, 0, 0], [219, 7, 1, 0, 0], [401, 10, 1, 0, 0], [411, 10, 1, 0, 0]]},
+    {"rid": 9103, "type": 1, "attribute": 3, "unit_style": 0, "natural_rank": 5, "level": 15, "pri_effect": [101, 100], "sec_effects": [[218, 0.6, 1, 0, 0], [219, 8, 1, 0, 0], [220, 7, 1, 0, 0], [221, 80, 1, 0, 0]]},
+    {"rid": 9104, "type": 2, "attribute": 0, "unit_style": 4, "natural_rank": 5, "level": 15, "pri_effect": [102, 100], "sec_effects": [[218, 0.4, 1, 0, 0], [221, 72, 1, 0, 0], [400, 12, 1, 0, 0], [401, 12, 1, 0, 0]]}
+  ],
+  "rune_lock_list": [],
+  "artifact_lock_list": [],
+  "wizard_skill_list": {"14": {"skill_id": 14, "level": 20}},
+  "unit_list": [{"unit_id": 611, "unit_master_id": 16613, "skills": [[7803, 5], [7808, 6], [7813, 1]], "unit_level": 40, "con": 790, "atk": 714, "def": 637, "spd": 100, "critical_rate": 15, "critical_damage": 50, "resist": 40, "accuracy": 0, "unit_style": 4, "class": 6, "runes": [], "artifacts": []}],
+  "favorite_unit_list": [{"type": 1, "unit_id_list": [[611]]}],
+  "world_arena_rune_equip_list": [],
+  "world_arena_artifact_equip_list": [{"artifact_id": 9101, "occupied_id": 611}, {"artifact_id": 9102, "occupied_id": 611}],
+  "rune_craft_item_list": [{"craft_item_id": 9000, "craft_type": 1, "craft_type_id": 240805, "amount": 1}, {"craft_item_id": 9001, "craft_type": 2, "craft_type_id": 100205, "amount": 1}]
+}

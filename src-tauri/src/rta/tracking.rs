@@ -87,7 +87,12 @@ impl Book {
                 .iter()
                 .map(|r| &r.id)
                 .collect::<std::collections::HashSet<_>>();
-            for id in self.last_sets.values().flatten() {
+            let pinned_artifacts = settings
+                .request
+                .members
+                .iter()
+                .flat_map(|m| m.artifacts.iter().flatten());
+            for id in self.last_sets.values().flatten().chain(pinned_artifacts) {
                 if !self.needs.contains_key(id)
                     && present.contains(id)
                     && !settings.excluded.contains(id)
@@ -108,8 +113,10 @@ impl Book {
     pub(crate) fn consider_need(&self, cfg: &Config, g: &Gear, d: &mut Decision) {
         if self.deferred.contains(&g.id) && d.action == "出售" {
             d.action = "复核".into();
-            d.reasons
-                .insert(0, "上次 RTA 配装入选，当前目标无法配齐，请先核对".into());
+            d.reasons.insert(
+                0,
+                "已采用的 RTA 配装涉及此件，当前目标无法配齐，请先核对".into(),
+            );
         }
         let Some(n) = self.needs.get(&g.id).filter(|n| n.level == g.level) else {
             return;
